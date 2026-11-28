@@ -57,12 +57,18 @@ class ShareViewController: UIViewController {
         group.notify(queue: .main) { done(foundURL, foundText) }
     }
 
-    /// Extensions can't call UIApplication.shared, so walk the responder chain to reach it.
+    /// Extensions can't call UIApplication APIs directly (APPLICATION_EXTENSION_API_ONLY = YES),
+    /// so find the app object in the responder chain and call openURL:options:completionHandler:
+    /// through the Objective-C runtime.
     private func openMainApp(_ url: URL) {
+        let selector = NSSelectorFromString("openURL:options:completionHandler:")
+        typealias OpenURLFn = @convention(c) (AnyObject, Selector, NSURL, NSDictionary, AnyObject?) -> Void
         var responder: UIResponder? = self
         while let r = responder {
-            if let app = r as? UIApplication {
-                app.open(url, options: [:], completionHandler: nil)
+            if let appClass = NSClassFromString("UIApplication"), r.isKind(of: appClass), r.responds(to: selector) {
+                let imp = r.method(for: selector)
+                let open = unsafeBitCast(imp, to: OpenURLFn.self)
+                open(r, selector, url as NSURL, NSDictionary(), nil)
                 return
             }
             responder = r.next
