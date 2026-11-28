@@ -43,7 +43,7 @@ ext.build_configurations.each do |c|
   s['GENERATE_INFOPLIST_FILE'] = 'NO'
   s['SKIP_INSTALL'] = 'YES'
   s['CODE_SIGN_STYLE'] = 'Automatic'
-  s['APPLICATION_EXTENSION_API_ONLY'] = 'NO' # needed to hand the link to the main app
+  s['APPLICATION_EXTENSION_API_ONLY'] = 'YES' # needed to hand the link to the main app
   s['LD_RUNPATH_SEARCH_PATHS'] = ['$(inherited)', '@executable_path/Frameworks', '@executable_path/../../Frameworks']
 end
 
