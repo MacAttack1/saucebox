@@ -1,0 +1,85 @@
+{
+  "name": "saucebox",
+  "productName": "Saucebox",
+  "version": "1.1.0",
+  "description": "Import recipes from TikTok, Instagram, YouTube, Pinterest and recipe sites \u2014 ingredients go straight to your grocery list.",
+  "author": "MacAttack1",
+  "license": "UNLICENSED",
+  "main": "electron/main.js",
+  "scripts": {
+    "desktop": "electron .",
+    "dist": "electron-builder --publish never",
+    "dist:win": "electron-builder --win --publish never",
+    "dist:mac": "electron-builder --mac --publish never",
+    "dist:linux": "electron-builder --linux --publish never",
+    "android:init": "npx cap add android && node scripts/patch-android.js && npx capacitor-assets generate --android && npx cap sync android",
+    "android:apk": "npx cap sync android && cd android && ./gradlew assembleDebug",
+    "ios:init": "npx cap add ios && node scripts/patch-ios.js && ruby scripts/add-ios-share-extension.rb && npx capacitor-assets generate --ios && npx cap sync ios"
+  },
+  "dependencies": {
+    "@capacitor/android": "^7.0.0",
+    "@capacitor/app": "^7.0.0",
+    "@capacitor/core": "^7.0.0",
+    "@capacitor/ios": "^7.0.0",
+    "send-intent": "^7.0.0"
+  },
+  "devDependencies": {
+    "@capacitor/assets": "^3.0.5",
+    "@capacitor/cli": "^7.0.0",
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.macattack1.saucebox",
+    "productName": "Saucebox",
+    "directories": {
+      "output": "dist",
+      "buildResources": "assets"
+    },
+    "files": [
+      "electron/**",
+      "www/**",
+      "package.json"
+    ],
+    "icon": "assets/icon-only.png",
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "Saucebox-Setup-${version}.${ext}"
+    },
+    "portable": {
+      "artifactName": "Saucebox-Portable-${version}.${ext}"
+    },
+    "mac": {
+      "target": [
+        "dmg"
+      ],
+      "category": "public.app-category.lifestyle",
+      "artifactName": "Saucebox-${version}-${arch}.${ext}"
+    },
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "category": "Utility",
+      "artifactName": "Saucebox-${version}-${arch}.${ext}"
+    }
+  }
+}

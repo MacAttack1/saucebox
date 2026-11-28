@@ -1,0 +1,11 @@
+{
+  "appId": "com.macattack1.saucebox",
+  "appName": "Saucebox",
+  "webDir": "www",
+  "server": { "androidScheme": "https" },
+  "plugins": {
+    "CapacitorHttp": { "enabled": true }
+  },
+  "android": { "backgroundColor": "#F6F1E9" },
+  "ios": { "backgroundColor": "#F6F1E9", "contentInset": "never" }
+}

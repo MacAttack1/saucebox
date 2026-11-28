@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#F6F1E9">
+<title>Saucebox</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700&family=DM+Sans:wght@400;500;700&display=swap">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div id="app">
+  <header class="topbar">
+    <div class="brand"><span class="logo" aria-hidden="true">🥣</span><span>Saucebox</span></div>
+    <div id="syncBadge" class="sync" hidden></div>
+  </header>
+
+  <main>
+    <!-- RECIPES -->
+    <section id="view-recipes" class="view active">
+      <div class="page-head">
+        <h1>Recipes</h1>
+        <input id="search" class="search" type="search" placeholder="Search recipes or ingredients">
+        <div id="filterChips" class="chips"></div>
+      </div>
+      <div id="recipeGrid" class="grid"></div>
+      <div id="recipesEmpty" class="empty" hidden>
+        <div class="empty-art">🍳</div>
+        <h2>No recipes yet</h2>
+        <p>Grab a recipe from TikTok, Instagram, YouTube, Pinterest or any food blog. The ingredients go straight onto your grocery list.</p>
+        <button class="btn primary" data-go="import">Import your first recipe</button>
+      </div>
+    </section>
+
+    <!-- PLAN -->
+    <section id="view-plan" class="view">
+      <div class="page-head">
+        <h1>Meal plan</h1>
+        <div class="weeknav">
+          <button class="icon-btn" id="weekPrev" aria-label="Previous week">‹</button>
+          <div class="weeklabel"><b id="weekLabel"></b><small id="weekSub"></small></div>
+          <button class="icon-btn" id="weekNext" aria-label="Next week">›</button>
+        </div>
+        <div class="plan-actions">
+          <button class="btn primary" id="randomizeBtn">🎲 Randomize week</button>
+          <button class="btn" id="planToListBtn">🛒 Add week to list</button>
+        </div>
+        <div class="row between">
+          <div id="mealChips" class="chips tight"></div>
+          <button class="link danger" id="clearWeekBtn">Clear week</button>
+        </div>
+      </div>
+      <div id="planDays"></div>
+    </section>
+
+    <!-- IMPORT -->
+    <section id="view-import" class="view">
+      <div class="page-head"><h1>Import</h1></div>
+      <div class="card import-card">
+        <label class="lbl" for="urlInput">Paste a link</label>
+        <div class="row">
+          <input id="urlInput" class="input" type="url" inputmode="url" placeholder="https://www.tiktok.com/@chef/video/…">
+          <button id="pasteBtn" class="btn ghost small" type="button">Paste</button>
+        </div>
+        <div class="sources"><span>TikTok</span><span>Instagram</span><span>YouTube</span><span>Pinterest</span><span>Facebook</span><span>Recipe sites</span></div>
+        <button id="importUrlBtn" class="btn primary wide">Import from link</button>
+        <p id="urlNote" class="hint" hidden></p>
+      </div>
+
+      <div class="or"><span>or</span></div>
+
+      <div class="card import-card">
+        <label class="lbl" for="textInput">Paste a caption or recipe text</label>
+        <textarea id="textInput" class="input" rows="6" placeholder="Copy the caption from the post (or any recipe) and paste it here…"></textarea>
+        <button id="importTextBtn" class="btn wide">Pull out ingredients</button>
+      </div>
+
+      <div id="photoCard" class="card import-card" hidden>
+        <label class="lbl">Screenshots or photos</label>
+        <p class="hint">Screenshot a recipe video, a cookbook page or a handwritten card. Claude reads it for you.</p>
+        <label class="drop" id="dropZone">
+          <input id="photoInput" type="file" accept="image/*" multiple hidden>
+          <span>📸 Choose images</span>
+        </label>
+        <div id="photoThumbs" class="thumbs"></div>
+        <button id="importPhotoBtn" class="btn wide" disabled>Read recipe from images</button>
+      </div>
+
+      <button class="btn ghost wide" id="manualBtn">Type a recipe in yourself</button>
+    </section>
+
+    <!-- GROCERY -->
+    <section id="view-grocery" class="view">
+      <div class="page-head">
+        <h1>Grocery list</h1>
+        <form id="addItemForm" class="row">
+          <input id="addItemInput" class="input" placeholder="Add an item, e.g. 2 lb chicken thighs" autocomplete="off">
+          <button class="btn primary small" type="submit">Add</button>
+        </form>
+        <div class="list-actions">
+          <span id="groceryCount" class="muted"></span>
+          <div>
+            <button class="link" id="copyListBtn">Copy list</button>
+            <button class="link" id="clearCheckedBtn">Clear checked</button>
+            <button class="link danger" id="clearAllBtn">Clear all</button>
+          </div>
+        </div>
+      </div>
+      <div id="groceryList"></div>
+      <div id="groceryEmpty" class="empty" hidden>
+        <div class="empty-art">🛒</div>
+        <h2>Your list is empty</h2>
+        <p>Import a recipe and its ingredients land here, sorted by aisle. Duplicates get combined.</p>
+      </div>
+    </section>
+
+    <!-- SETTINGS -->
+    <section id="view-settings" class="view">
+      <div class="page-head"><h1>Settings</h1></div>
+      <div class="card">
+        <label class="toggle"><span><b>Auto-add ingredients</b><small>When you save an imported recipe, its ingredients go straight to the grocery list.</small></span><input type="checkbox" id="setAutoAdd"><i></i></label>
+        <label class="toggle"><span><b>Skip staples</b><small>Leave salt, pepper, water and cooking spray off the list.</small></span><input type="checkbox" id="setSkipStaples"><i></i></label>
+        <label class="toggle" id="aiToggleRow"><span><b>Use Claude to read captions</b><small>Cleaner results from messy social captions. Falls back to the built-in parser.</small></span><input type="checkbox" id="setUseAI"><i></i></label>
+      </div>
+      <div class="card">
+        <h3>Backup</h3>
+        <p class="hint">Copy everything as text, or paste a backup to restore it (e.g. move between this web version and the installed app).</p>
+        <div class="row wrap">
+          <button class="btn small" id="copyBackupBtn">Copy backup</button>
+          <button class="btn small ghost" id="restoreBtn">Restore from backup</button>
+        </div>
+        <textarea id="restoreInput" class="input" rows="4" placeholder="Paste backup here" hidden></textarea>
+        <button class="btn small primary" id="restoreGo" hidden>Restore</button>
+      </div>
+      <div class="card about">
+        <p><b>Saucebox</b> <span id="versionTxt"></span></p>
+        <p class="hint" id="platformTxt"></p>
+      </div>
+    </section>
+  </main>
+
+  <nav class="tabbar">
+    <button data-go="recipes" class="tab active"><span>📖</span>Recipes</button>
+    <button data-go="plan" class="tab"><span>🗓️</span>Plan</button>
+    <button data-go="import" class="tab import-tab"><span class="plus">＋</span>Import</button>
+    <button data-go="grocery" class="tab"><span>🛒</span>List<em id="tabCount" hidden></em></button>
+    <button data-go="settings" class="tab"><span>⚙️</span>Settings</button>
+  </nav>
+</div>
+
+<!-- Sheets -->
+<div id="sheet" class="sheet" hidden>
+  <div class="sheet-panel" role="dialog" aria-modal="true">
+    <div class="sheet-head">
+      <button class="icon-btn" id="sheetClose" aria-label="Close">✕</button>
+      <div class="sheet-title" id="sheetTitle"></div>
+      <div id="sheetActions"></div>
+    </div>
+    <div class="sheet-body" id="sheetBody"></div>
+    <div class="sheet-foot" id="sheetFoot"></div>
+  </div>
+</div>
+
+<div id="dialog" class="dialog" hidden>
+  <div class="dialog-box">
+    <p id="dialogMsg"></p>
+    <div class="row end">
+      <button class="btn ghost small" id="dialogNo">Cancel</button>
+      <button class="btn primary small" id="dialogYes">OK</button>
+    </div>
+  </div>
+</div>
+
+<div id="loading" class="loading" hidden><div class="spinner"></div><p id="loadingMsg">Working…</p></div>
+<div id="toast" class="toast" hidden></div>
+
+<script src="core.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
