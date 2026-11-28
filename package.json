@@ -79,6 +79,7 @@
         "deb"
       ],
       "category": "Utility",
+      "maintainer": "MacAttack1 <MacAttack1@users.noreply.github.com>",
       "artifactName": "Saucebox-${version}-${arch}.${ext}"
     }
   }
