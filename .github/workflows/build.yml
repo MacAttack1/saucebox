@@ -1,11 +1,14 @@
 name: Build Saucebox
 
-# Runs on every push to main (download builds from the Actions tab),
-# and publishes a GitHub Release when you push a tag like v1.0.0.
+# Runs on every push to main (download builds from the Actions tab).
+# Publishing a release on GitHub (Releases -> Draft a new release -> tag v1.2.0)
+# builds everything and attaches the installers to that release.
 on:
   push:
     branches: [main]
     tags: ['v*']
+  release:
+    types: [published]
   workflow_dispatch:
 
 jobs:
@@ -82,7 +85,7 @@ jobs:
             dist/*.deb
 
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'release' || startsWith(github.ref, 'refs/tags/v')
     needs: [android, ios, desktop]
     runs-on: ubuntu-latest
     permissions: { contents: write }
@@ -91,5 +94,6 @@ jobs:
         with: { path: out, merge-multiple: true }
       - uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ github.event.release.tag_name || github.ref_name }}
           files: out/*
           generate_release_notes: true
