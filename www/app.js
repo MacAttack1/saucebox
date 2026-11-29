@@ -5,12 +5,13 @@
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const VERSION = '1.1.0';
+  const VERSION = '1.2.0';
 
   /* ================= Platform ================= */
   const cap = window.Capacitor;
   const isNative = !!(cap && cap.isNativePlatform && cap.isNativePlatform());
   const isElectron = !!(window.sauceboxNative && window.sauceboxNative.isElectron);
+  const MOBILE_UA = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36';
   const Platform = {
     kind: isElectron ? 'desktop' : isNative ? cap.getPlatform() : 'web',
     canFetch: isElectron || isNative,
@@ -20,7 +21,34 @@
       if (!res.ok) throw new Error('HTTP ' + res.status);
       return res.text();
     },
+    // Generic HTTP for AI APIs. In the desktop app it goes through the main process (no CORS).
+    async request({ url, method = 'GET', headers = {}, body }) {
+      if (isElectron) return window.sauceboxNative.request({ url, method, headers, body });
+      const res = await fetch(url, { method, headers, body });
+      return { status: res.status, text: await res.text() };
+    },
+    // Download a video as base64 (TikTok/Instagram need the post page as Referer).
+    async download(url, headers = {}) {
+      const h = { 'User-Agent': MOBILE_UA, Accept: '*/*', ...headers };
+      if (isElectron) { const r = await window.sauceboxNative.request({ url, headers: h, responseType: 'base64' }); if (r.status >= 400) throw new Error('HTTP ' + r.status); return { base64: r.base64, mime: (r.contentType || 'video/mp4').split(';')[0] }; }
+      const Http = cap && cap.Plugins && cap.Plugins.CapacitorHttp;
+      if (isNative && Http) {
+        const r = await Http.request({ url, method: 'GET', headers: h, responseType: 'blob' });
+        if (r.status >= 400) throw new Error('HTTP ' + r.status);
+        let data = typeof r.data === 'string' ? r.data : '';
+        data = data.replace(/^data:[^,]*,/, '');
+        if (!data) throw new Error('Empty download');
+        const ct = (r.headers && (r.headers['Content-Type'] || r.headers['content-type'])) || 'video/mp4';
+        return { base64: data, mime: String(ct).split(';')[0] };
+      }
+      const res = await fetch(url, { headers: h });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const blob = await res.blob();
+      return { blob, mime: blob.type || 'video/mp4' };
+    },
   };
+  // Pages inside Claude block calls to other sites; everywhere else the AI APIs are reachable.
+  Platform.canCallApis = Platform.canFetch || !window.claude;
 
   /* ================= State & storage ================= */
   const LS_KEY = 'saucebox.v1';
@@ -140,47 +168,78 @@
     if (cloud.settingsDoc) try { await cloud.settingsDoc.set({ ...state.settings }); } catch (e) {}
   }
 
-  /* ================= AI (Claude, only inside the Claude-hosted web version) ================= */
-  const ai = { sample: null, images: false };
+  /* ================= AI (Claude in the web version; Gemini / OpenRouter / Ollama in the apps) ================= */
+  let AI = window.SauceAI.createAI({ request: Platform.request, sample: null, sampleImages: false, canCallApis: Platform.canCallApis });
   async function initAI() {
-    if (!window.claude || !window.claude.use) return;
-    try {
-      const s = await window.claude.use('sample');
-      if (!s) return;
-      ai.sample = s;
-      try { const lim = await s.limits(); ai.images = !!(lim && lim.images); } catch (e) { ai.images = false; }
-      $('#photoCard').hidden = !ai.images;
-      $('#aiToggleRow').hidden = false;
-    } catch (e) {}
+    if (window.claude && window.claude.use) {
+      try {
+        const s = await window.claude.use('sample');
+        if (s) {
+          let images = false;
+          try { const lim = await s.limits(); images = !!(lim && lim.images); } catch (e) {}
+          AI = window.SauceAI.createAI({ request: Platform.request, sample: s, sampleImages: images, canCallApis: Platform.canCallApis });
+        }
+      } catch (e) {}
+    }
+    refreshAIUI();
+  }
+  function refreshAIUI() {
+    const c = AI.caps();
+    $('#photoCard').hidden = !(c.images || c.video);
+    $('#aiToggleRow').hidden = !c.ready;
+    $('#mediaHint').textContent = c.video === 'native'
+      ? 'Save the TikTok or Reel to your phone (or screenshot it) and pick it here. AI watches the whole video, sound included.'
+      : 'Pick a saved recipe video (AI looks through it frame by frame) or screenshots of a recipe, cookbook page or handwritten card.';
+    renderAISettings(); renderChef();
   }
 
   const AI_SPEC = `Return ONLY a JSON object, no prose, in this shape:
 {"title": string, "servings": number or null, "ingredients": [string], "steps": [string], "notes": string}
-Rules: each ingredient is one line with its quantity and unit as written (e.g. "2 cups flour", "1 lb chicken thighs, diced", "salt to taste"); split combined lines into separate items; drop section headings, hashtags, emojis and calls to action; never invent ingredients or amounts that are not in the source; steps are short imperative sentences in order; if there is no recipe, return empty arrays.`;
+Rules: each ingredient is one line with its quantity and unit (e.g. "2 cups flour", "1 lb chicken thighs, diced", "salt to taste"); if no amount is given or shown, write just the ingredient; split combined lines into separate items; drop section headings, hashtags, emojis and calls to action; never invent ingredients; steps are short imperative sentences in order; if there is no recipe, return empty arrays.`;
+
+  function normalizeAIRecipe(out) {
+    if (!out || typeof out !== 'object') throw new Error('No recipe found');
+    if (out.recipe && typeof out.recipe === 'object') out = out.recipe;
+    return {
+      title: String(out.title || 'Imported recipe').slice(0, 140),
+      servings: Number(out.servings) || null,
+      ingredients: (out.ingredients || []).map((x) => typeof x === 'string' ? x : [x.amount || x.quantity, x.unit, x.name || x.item].filter(Boolean).join(' ')).filter(Boolean).map(C.parseIngredient),
+      steps: (out.steps || out.instructions || []).map((x) => typeof x === 'string' ? x : (x.text || '')).filter(Boolean),
+      notes: String(out.notes || ''),
+    };
+  }
 
   async function aiExtract(text, images) {
     const prompt = images && images.length
       ? `Read the recipe in the attached image(s) (screenshots from recipe videos, posts, cookbooks or handwritten cards).\n${AI_SPEC}${text ? '\nExtra context from the user:\n' + text : ''}`
       : `Extract the recipe from this social media caption or pasted text.\n${AI_SPEC}\n\nTEXT:\n"""\n${text.slice(0, 12000)}\n"""`;
-    const opts = { modelTier: 'default' };
-    if (images && images.length) opts.images = images;
-    let out;
-    if (typeof ai.sample.json === 'function') {
-      out = await ai.sample.json(prompt, opts);
-    } else {
-      const r = await ai.sample(prompt, opts);
-      const m = String(r.text || '').match(/\{[\s\S]*\}/);
-      out = m ? JSON.parse(m[0]) : null;
+    return normalizeAIRecipe(await AI.generateJSON({ prompt, images: images || [] }));
+  }
+
+  /** Watch a cooking video: {youtube} | {url, referer} | {blob}. Returns a recipe draft. */
+  async function watchVideo(video, caption = '') {
+    const c = AI.caps();
+    if (!c.video) throw Object.assign(new Error('Add a free Gemini key in Settings so AI can watch videos'), { code: 'no_video' });
+    let v = video;
+    if (video.youtube && c.video !== 'native') throw Object.assign(new Error('Watching YouTube needs the Gemini option in Settings'), { code: 'no_video' });
+    if (video.url) {
+      loading(true, 'Downloading the video…');
+      try { v = await Platform.download(video.url, video.referer ? { Referer: video.referer } : {}); }
+      catch (e) { loading(false); throw Object.assign(new Error('Couldn’t download that video. Save it to your device and pick it under Import → Video.'), { code: 'download' }); }
+      if (v.blob) v = { blob: v.blob };
     }
-    if (typeof out === 'string') { const m = out.match(/\{[\s\S]*\}/); out = m ? JSON.parse(m[0]) : null; }
-    if (!out || typeof out !== 'object') throw new Error('No recipe found');
-    return {
-      title: String(out.title || 'Imported recipe').slice(0, 140),
-      servings: Number(out.servings) || null,
-      ingredients: (out.ingredients || []).map(String).filter(Boolean).map(C.parseIngredient),
-      steps: (out.steps || []).map(String).filter(Boolean),
-      notes: String(out.notes || ''),
-    };
+    loading(true, c.video === 'native' ? 'Watching the video…' : 'Looking through the video…');
+    const prompt = `Watch this cooking video${c.video === 'native' ? ' (listen to what the cook says and read any on-screen text)' : ' (these are frames from it in order; read the on-screen text and look at what is added)'} and write down the recipe.\n${AI_SPEC}${caption ? `\n\nThe post's caption, for context:\n"""\n${caption.slice(0, 4000)}\n"""` : ''}`;
+    try { return normalizeAIRecipe(await AI.generateJSON({ prompt, video: v })); }
+    finally { loading(false); }
+  }
+
+  function aiErrorText(e) {
+    if (!e) return 'Something went wrong';
+    if (e.code === 'rate_limited') return 'The free AI limit was hit. Try again in a minute.';
+    if (e.code === 'bad_key') return 'The AI key was rejected. Check it in Settings.';
+    if (e.code === 'no_ai') return 'Set up free AI in Settings first.';
+    return e.message || 'Something went wrong';
   }
 
   /* ================= UI helpers ================= */
@@ -217,6 +276,7 @@ Rules: each ingredient is one line with its quantity and unit as written (e.g. "
     $$('.view').forEach((v) => v.classList.toggle('active', v.id === 'view-' + view));
     $$('.tab').forEach((t) => t.classList.toggle('active', t.dataset.go === view));
     window.scrollTo({ top: 0 });
+    if (view === 'chef') setTimeout(() => { const l = $('#chefLog'); window.scrollTo({ top: document.body.scrollHeight }); }, 30);
     if (view === 'import') setTimeout(() => { if (!$('#urlInput').value) $('#urlInput').focus({ preventScroll: true }); }, 50);
   }
   document.addEventListener('click', (e) => { const b = e.target.closest('[data-go]'); if (b) go(b.dataset.go); });
@@ -304,14 +364,17 @@ Rules: each ingredient is one line with its quantity and unit as written (e.g. "
 
     const helpBox = opts.needsHelp ? `
       <div class="notice">Couldn’t find the ingredients in that post. Creators often put them in the video itself, a pinned comment or a link in bio.
-      Paste that text below${ai.images ? ' or add a screenshot on the Import tab' : ''}.</div>
+      Paste that text below${AI.caps().images ? ', or save the video and add it on the Import tab' : ''}.</div>
       <textarea class="input" id="helpText" rows="4" placeholder="Paste the caption, comment or recipe text">${esc(opts.caption || '')}</textarea>
       <button class="btn small" id="helpParse" style="margin-top:8px">Pull out ingredients</button>` : '';
+    const vidSrc = ['tiktok', 'instagram', 'youtube', 'facebook', 'x'].includes(draft.source) && draft.sourceUrl;
+    const canWatch = !!AI.caps().video && (draft._video ? !(draft._video.youtube && AI.caps().video !== 'native') : (vidSrc && Platform.canFetch && (draft.source !== 'youtube' || AI.caps().video === 'native')));
+    const watchBtn = canWatch ? `<button class="btn small" id="edWatch" style="margin:4px 0 8px">🎬 ${draft._watched ? 'Watch the video again' : 'Watch the video for the recipe'}</button>` : '';
     const ok = isNew && draft.ingredients.length ? `<div class="notice ok">Found ${draft.ingredients.length} ingredient${draft.ingredients.length === 1 ? '' : 's'}${draft.steps && draft.steps.length ? ` and ${draft.steps.length} steps` : ''}. Untick anything you already have.</div>` : '';
 
     openSheet(isNew ? 'New recipe' : 'Edit recipe', `
       ${draft.image ? thumbHTML(draft, 'hero') : '<div style="height:12px"></div>'}
-      ${ok}${helpBox}
+      ${ok}${helpBox}${watchBtn}${draft._watched ? '<div class="notice ok">Recipe taken from the video. Double-check the amounts.</div>' : ''}
       <div class="ed-field"><label>Title</label><input class="input" id="edTitle" value="${esc(draft.title || '')}"></div>
       <div class="ed-field"><label>Servings</label><input class="input" id="edServ" inputmode="numeric" value="${esc(draft.servings || '')}" style="max-width:120px"></div>
       <div class="ed-field"><label>Good for <span class="muted">(Randomize picks from these)</span></label><div class="meal-tags" id="edMeals">${MEALS.map((m) => `<button type="button" class="chip ${(draft.meals || []).includes(m) ? 'on' : ''}" data-m="${m}">${MEAL_LABEL[m]}</button>`).join('')}</div></div>
@@ -339,6 +402,21 @@ Rules: each ingredient is one line with its quantity and unit as written (e.g. "
     $('#edIngs').addEventListener('change', () => { syncFromInputs(); label(); });
     $('#edIngs').addEventListener('click', (e) => { const d = e.target.closest('[data-del]'); if (d) { syncFromInputs(); draft.ingredients.splice(+d.dataset.del, 1); rerender(); } });
     $('#edAddIng').onclick = () => { syncFromInputs(); draft.ingredients.push({ raw: '', qty: null, unit: '', name: '', note: '', _skip: false }); rerender(); const all = $$('#edIngs input[type=text]'); all[all.length - 1].focus(); };
+    if ($('#edWatch')) $('#edWatch').onclick = async () => {
+      syncFromInputs();
+      try {
+        let video = draft._video;
+        if (!video) { loading(true, 'Opening the post…'); const res = await C.importFromUrl(draft.sourceUrl, (u) => Platform.fetchText(u)); loading(false); video = res.video; draft._caption = res.caption; }
+        if (!video) return toast('Couldn’t find the video in that post. Save it and use Import → Video.', 4000);
+        const v = await watchVideo(video, draft._caption || '');
+        if (!v.ingredients.length) return toast('No recipe found in the video', 3500);
+        draft.ingredients = v.ingredients.map((x) => ({ ...x, _skip: isNew && state.settings.skipStaples && isStaple(x) }));
+        if (v.steps.length) $('#edSteps').value = v.steps.join('\n');
+        if (!$('#edServ').value && v.servings) $('#edServ').value = v.servings;
+        draft._watched = true;
+        rerender(); toast(`Found ${v.ingredients.length} ingredients in the video`);
+      } catch (e) { loading(false); toast(aiErrorText(e), 4500); }
+    };
     $('#edMeals').onclick = (e) => { const b = e.target.closest('[data-m]'); if (b) b.classList.toggle('on'); };
     if ($('#helpParse')) $('#helpParse').onclick = async () => {
       const t = $('#helpText').value.trim(); if (!t) return;
@@ -381,9 +459,9 @@ Rules: each ingredient is one line with its quantity and unit as written (e.g. "
   function resetImport() { $('#urlInput').value = ''; $('#textInput').value = ''; photos = []; renderPhotos(); }
 
   async function parseText(text) {
-    if (ai.sample && state.settings.useAI) {
+    if (AI.caps().ready && state.settings.useAI) {
       try { loading(true, 'Reading the recipe…'); const r = await aiExtract(text); if (r.ingredients.length) return r; }
-      catch (e) { if (e && e.code === 'rate_limited') toast('Claude is busy — used the built-in parser'); }
+      catch (e) { toast(aiErrorText(e) + ' Used the built-in parser.', 3500); }
       finally { loading(false); }
     }
     return C.parseRecipeText(text);
@@ -397,7 +475,7 @@ Rules: each ingredient is one line with its quantity and unit as written (e.g. "
     if (!Platform.canFetch) {
       // Browser sandboxes block reading other websites; guide the user to the caption path.
       $('#urlNote').hidden = false;
-      $('#urlNote').innerHTML = `Link import runs in the installed app (Android, iPhone, Windows, Mac, Linux). In this web version, open the ${esc(C.SOURCE_LABEL[source])} post, copy the caption${ai.images ? ' or take a screenshot' : ''}, and paste it below — the link is saved with the recipe.`;
+      $('#urlNote').innerHTML = `Link import runs in the installed app (Android, iPhone, Windows, Mac, Linux). In this web version, open the ${esc(C.SOURCE_LABEL[source])} post, copy the caption${AI.caps().images ? ', save the video or take a screenshot' : ''}, and paste it below — the link is saved with the recipe.`;
       pendingSource = { url, source };
       $('#textInput').focus();
       return;
@@ -406,11 +484,26 @@ Rules: each ingredient is one line with its quantity and unit as written (e.g. "
     try {
       const res = await C.importFromUrl(url, (u) => Platform.fetchText(u));
       loading(false);
-      let draft = res.recipe;
-      if (res.needsHelp && res.caption && ai.sample && state.settings.useAI) {
-        try { const a = await parseText(res.caption); if (a.ingredients.length) { draft = { ...draft, ...a, title: a.title || draft.title }; res.needsHelp = false; } } catch (e) {}
+      let draft = { ...res.recipe, _video: res.video || null };
+      const c = AI.caps();
+      if (!res.structured && c.ready && state.settings.useAI) {
+        // 1) read the caption with AI
+        if (res.caption && res.caption.length > 20) {
+          try {
+            loading(true, 'Reading the caption…');
+            const a = await aiExtract(res.caption);
+            if (a.ingredients.length >= draft.ingredients.length) draft = { ...draft, ...a, title: a.title && a.title !== 'Imported recipe' ? a.title : draft.title };
+          } catch (e) { /* keep the built-in parse */ } finally { loading(false); }
+        }
+        // 2) no recipe in the caption? watch the video
+        if (draft.ingredients.length < 3 && res.video && AI.config.watchVideos && c.video && !(res.video.youtube && c.video !== 'native')) {
+          try {
+            const v = await watchVideo(res.video, res.caption);
+            if (v.ingredients.length > draft.ingredients.length) draft = { ...draft, ...v, title: draft.title && !/^Imported/.test(draft.title) ? draft.title : v.title, _watched: true };
+          } catch (e) { toast(aiErrorText(e), 4500); }
+        }
       }
-      openEditor(draft, { isNew: true, needsHelp: res.needsHelp, caption: res.caption });
+      openEditor(draft, { isNew: true, needsHelp: !draft.ingredients.length, caption: res.caption });
     } catch (e) {
       loading(false);
       openEditor({ title: '', ingredients: [], steps: [], sourceUrl: url, source }, { isNew: true, needsHelp: true });
@@ -429,14 +522,21 @@ Rules: each ingredient is one line with its quantity and unit as written (e.g. "
     openEditor(draft, { isNew: true, needsHelp: !r.ingredients.length, caption: text });
   }
 
-  // photos (AI)
+  // media: one video or up to 6 images (AI)
   let photos = [];
   function renderPhotos() {
-    $('#photoThumbs').innerHTML = photos.map((p) => `<img src="${p.url}" alt="">`).join('');
+    $('#photoThumbs').innerHTML = photos.map((p) => p.kind === 'video' ? `<div class="vid" title="${esc(p.file.name)}">🎬</div>` : `<img src="${p.url}" alt="">`).join('');
     $('#importPhotoBtn').disabled = !photos.length;
+    $('#importPhotoBtn').textContent = photos.some((p) => p.kind === 'video') ? 'Watch video for the recipe' : 'Read recipe from images';
   }
   function addPhotos(files) {
-    [...files].filter((f) => f.type.startsWith('image/')).slice(0, 6 - photos.length).forEach((f) => photos.push({ file: f, url: URL.createObjectURL(f) }));
+    const list = [...files];
+    const vid = list.find((f) => f.type.startsWith('video/'));
+    if (vid) photos = [{ file: vid, kind: 'video', url: '' }];
+    else {
+      photos = photos.filter((p) => p.kind !== 'video');
+      list.filter((f) => f.type.startsWith('image/')).slice(0, 6 - photos.length).forEach((f) => photos.push({ file: f, kind: 'image', url: URL.createObjectURL(f) }));
+    }
     renderPhotos();
   }
   async function shrink(file, max = 1600, quality = 0.85) {
@@ -447,17 +547,27 @@ Rules: each ingredient is one line with its quantity and unit as written (e.g. "
     return { blob: await new Promise((r) => c.toBlob(r, 'image/jpeg', quality)), dataUrl: c.toDataURL('image/jpeg', 0.6) };
   }
   async function importPhotos() {
-    if (!photos.length || !ai.sample) return;
-    loading(true, 'Reading your screenshots…');
+    if (!photos.length || !AI.caps().ready) return;
+    const caption = $('#textInput').value.trim();
+    const srcUrl = (pendingSource && pendingSource.url) || C.extractUrl(caption) || '';
     try {
-      const imgs = await Promise.all(photos.map((p) => shrink(p.file)));
-      const thumb = await shrink(photos[0].file, 480, 0.6);
-      const r = await aiExtract($('#textInput').value.trim(), imgs.map((x) => x.blob));
-      loading(false);
-      openEditor({ ...r, image: thumb.dataUrl, source: 'photo', sourceUrl: (pendingSource && pendingSource.url) || '' }, { isNew: true, needsHelp: !r.ingredients.length });
+      if (photos[0].kind === 'video') {
+        const file = photos[0].file;
+        let image = '';
+        try { const { frames } = await AI.videoFrames(file, 1, 480); if (frames[0]) image = (await shrink(frames[0], 480, 0.6)).dataUrl; } catch (e) {}
+        const r = await watchVideo({ blob: file }, caption);
+        openEditor({ ...r, image, source: srcUrl ? C.detectSource(srcUrl) : 'photo', sourceUrl: srcUrl, _watched: true }, { isNew: true, needsHelp: !r.ingredients.length });
+      } else {
+        loading(true, 'Reading your screenshots…');
+        const imgs = await Promise.all(photos.map((p) => shrink(p.file)));
+        const thumb = await shrink(photos[0].file, 480, 0.6);
+        const r = await aiExtract(caption, imgs.map((x) => x.blob));
+        loading(false);
+        openEditor({ ...r, image: thumb.dataUrl, source: srcUrl ? C.detectSource(srcUrl) : 'photo', sourceUrl: srcUrl }, { isNew: true, needsHelp: !r.ingredients.length });
+      }
     } catch (e) {
       loading(false);
-      toast(e && e.code === 'not_granted' ? 'Claude access wasn’t allowed' : 'Couldn’t read a recipe from those images', 3500);
+      toast(e && e.code === 'not_granted' ? 'Claude access wasn’t allowed' : aiErrorText(e), 4500);
     }
   }
 
@@ -471,7 +581,7 @@ Rules: each ingredient is one line with its quantity and unit as written (e.g. "
   ['dragleave', 'drop'].forEach((ev) => dz.addEventListener(ev, () => dz.classList.remove('over')));
   dz.addEventListener('drop', (e) => { e.preventDefault(); addPhotos(e.dataTransfer.files); });
   document.addEventListener('paste', (e) => {
-    if (!$('#view-import').classList.contains('active') || !ai.images) return;
+    if (!$('#view-import').classList.contains('active') || !AI.caps().images) return;
     const files = [...(e.clipboardData && e.clipboardData.files || [])]; if (files.length) { addPhotos(files); e.preventDefault(); }
   });
   $('#pasteBtn').onclick = async () => {
@@ -701,6 +811,311 @@ Rules: each ingredient is one line with its quantity and unit as written (e.g. "
     toast(`Added ingredients from ${n} recipe${n === 1 ? '' : 's'} to your list`);
   };
 
+  /* ================= AI settings ================= */
+  const AI_FIELDS = { geminiKey: '#aiGeminiKey', geminiModel: '#aiGeminiModel', openrouterKey: '#aiOpenrouterKey', openrouterModel: '#aiOpenrouterModel', ollamaUrl: '#aiOllamaUrl', ollamaModel: '#aiOllamaModel', customUrl: '#aiCustomUrl', customKey: '#aiCustomKey', customModel: '#aiCustomModel' };
+  function showProviderFields() {
+    const p = $('#aiProvider').value;
+    $$('.aip').forEach((el) => { el.hidden = !el.dataset.p.split(' ').includes(p); });
+  }
+  async function renderAISettings() {
+    const cfg = AI.config, c = AI.caps();
+    const claudeOnly = !Platform.canCallApis;
+    $('#aiConfig').hidden = claudeOnly;
+    $('#setWatch').checked = cfg.watchVideos !== false;
+    if (!claudeOnly && document.activeElement && !document.activeElement.closest('#aiConfig')) {
+      $('#aiProvider').value = cfg.provider;
+      for (const [k, sel] of Object.entries(AI_FIELDS)) $(sel).value = cfg[k] || '';
+      showProviderFields();
+    }
+    let status;
+    if (claudeOnly) status = c.ready ? 'Using Claude, built into this web version. It reads captions and screenshots and looks through uploaded videos frame by frame. The installed apps can use free Gemini or OpenRouter keys instead.' : 'AI isn’t available in this view.';
+    else if (!c.ready) status = 'Not set up yet. Gemini is the best free option: it can watch videos. It takes about a minute to get a key.';
+    else { let model = ''; try { model = await AI.currentModel(); } catch (e) {} status = `Using ${c.label}${model ? ` (${model})` : ''}. ${c.video === 'native' ? 'Can watch videos.' : c.video === 'frames' ? 'Watches videos frame by frame.' : 'Captions and chat only.'}`; }
+    $('#aiStatus').textContent = status;
+  }
+  $('#aiProvider').addEventListener('change', showProviderFields);
+  $('#setWatch').addEventListener('change', (e) => AI.setConfig({ watchVideos: e.target.checked }));
+  $('#aiSave').onclick = async () => {
+    const patch = { provider: $('#aiProvider').value };
+    for (const [k, sel] of Object.entries(AI_FIELDS)) patch[k] = $(sel).value.trim();
+    if (!patch.openrouterModel) patch.openrouterModel = 'openrouter/free';
+    if (!patch.ollamaUrl) patch.ollamaUrl = 'http://localhost:11434';
+    AI.setConfig(patch);
+    document.activeElement && document.activeElement.blur();
+    refreshAIUI();
+    if (!AI.caps().ready) return toast('Add a key for the provider you picked', 3500);
+    loading(true, 'Testing…');
+    try { const t = await AI.generate({ prompt: 'Reply with just the word OK.' }); loading(false); toast(`AI works ✓ (${String(t).trim().slice(0, 20)})`); renderAISettings(); }
+    catch (e) { loading(false); toast(aiErrorText(e), 5000); }
+  };
+
+  /* ================= Chef (AI assistant) ================= */
+  const CHAT_KEY = 'saucebox.chat';
+  let chat = [];
+  try { chat = JSON.parse(localStorage.getItem(CHAT_KEY) || '[]'); } catch (e) { chat = []; }
+  let chefBusy = false;
+  const saveChat = () => { try { localStorage.setItem(CHAT_KEY, JSON.stringify(chat.slice(-40))); } catch (e) {} };
+  const SUGGESTIONS = [
+    'Plan 5 easy dinners for this week',
+    'What can I make with what’s on my grocery list?',
+    'A high-protein breakfast I can prep ahead',
+    'Something new to do with chicken thighs',
+    'Plan the week using only my saved recipes',
+    'Cheap family dinners under $15',
+  ];
+
+  function chefSystem() {
+    const days = weekDays();
+    const lib = state.recipes.slice(0, 80).map((r) => `${r.id} | ${r.title} | ${(r.meals || []).join('/') || 'any meal'} | ${(r.ingredients || []).slice(0, 8).map((i) => i.name).join(', ')}`).join('\n') || '(none yet)';
+    const planned = days.map((d) => { const k = dateKey(d); const parts = MEALS.map((m) => { const s = slotOf(k, m); return s ? `${m}: ${recipeById(s.id).title}` : ''; }).filter(Boolean); return parts.length ? `${DAY_FULL[d.getDay()]}: ${parts.join(', ')}` : ''; }).filter(Boolean).join('\n') || '(nothing planned)';
+    const list = state.grocery.filter((g) => !g.checked).slice(0, 50).map((g) => g.name).join(', ') || '(empty)';
+    return `You are Chef, the friendly cooking assistant inside the Saucebox recipe app. Today is ${DAY_FULL[new Date().getDay()]}, ${fmtDay(new Date())}. The meal-plan week shown in the app runs ${fmtDay(days[0])} (Monday) to ${fmtDay(days[6])} (Sunday). The user plans these meals: ${planMeals().join(', ')}.
+
+The user's saved recipes (id | title | good for | main ingredients):
+${lib}
+
+Already planned this week:
+${planned}
+
+On their grocery list: ${list}
+
+Reply with ONLY a JSON object (no markdown, no code fences):
+{"message": "short, friendly reply in plain text",
+ "recipes": [{"title": "", "servings": 4, "time_minutes": 30, "meals": ["dinner"], "ingredients": ["2 cups rice", "1 lb chicken thighs"], "steps": ["..."], "why": "one short line on why it fits"}],
+ "saved": ["ids of the user's saved recipes you are recommending"],
+ "plan": [{"day": "Monday", "meal": "dinner", "recipe": "saved:<id>" or "new:<index into recipes>"}]}
+Rules: prefer the user's saved recipes when they fit and reference them by id in "saved" or "plan"; only write new recipes when needed or asked, with complete ingredient amounts and steps; include "plan" only when the user asks to plan meals, using day names Monday–Sunday; keep "message" to 1–3 sentences; use empty arrays for anything you don't need.`;
+  }
+
+  function chefHistory() {
+    return chat.filter((m) => !m.error).slice(-10).map((m) => m.role === 'user'
+      ? { role: 'user', content: m.text }
+      : { role: 'assistant', content: m.text + ((m.recipes || []).length ? '\n(Suggested: ' + m.recipes.map((r) => r.title).join(', ') + ')' : '') });
+  }
+
+  function normalizeChef(out, raw) {
+    if (!out) return { text: String(raw || '').slice(0, 2000) || 'Sorry, I didn’t get that.', recipes: [], saved: [], plan: [] };
+    const recipes = (Array.isArray(out.recipes) ? out.recipes : []).slice(0, 6).map((r) => ({
+      _id: C.uid(), title: String(r.title || 'Recipe').slice(0, 120), servings: Number(r.servings) || null, totalTime: Number(r.time_minutes) || null,
+      meals: (r.meals || []).filter((m) => MEALS.includes(m)), why: String(r.why || ''),
+      ingredients: (r.ingredients || []).map((x) => typeof x === 'string' ? x : [x.amount, x.unit, x.name].filter(Boolean).join(' ')).filter(Boolean),
+      steps: (r.steps || []).map(String).filter(Boolean),
+    }));
+    const saved = (Array.isArray(out.saved) ? out.saved : []).map(String).filter((id) => recipeById(id));
+    const plan = (Array.isArray(out.plan) ? out.plan : []).map((p) => ({ day: String(p.day || ''), meal: MEALS.includes(String(p.meal).toLowerCase()) ? String(p.meal).toLowerCase() : 'dinner', recipe: String(p.recipe || p.recipeId || p.title || '') })).filter((p) => p.day && p.recipe);
+    return { text: String(out.message || out.reply || '').trim() || (recipes.length ? 'Here are some ideas:' : 'Done.'), recipes, saved, plan };
+  }
+
+  function resolvePlanRecipe(msg, ref) {
+    let m;
+    if ((m = ref.match(/^saved:(.+)$/)) && recipeById(m[1].trim())) return { id: m[1].trim() };
+    if ((m = ref.match(/^new:(\d+)$/)) && msg.recipes[+m[1]]) return { rec: msg.recipes[+m[1]] };
+    if (recipeById(ref)) return { id: ref };
+    const t = ref.replace(/^(saved|new):/, '').toLowerCase();
+    const s = state.recipes.find((r) => r.title.toLowerCase() === t); if (s) return { id: s.id };
+    const n = msg.recipes.find((r) => r.title.toLowerCase() === t); if (n) return { rec: n };
+    return null;
+  }
+  function aiRecipeToDraft(rec) {
+    return { id: rec._id, title: rec.title, servings: rec.servings, totalTime: rec.totalTime, meals: rec.meals, ingredients: rec.ingredients.map(C.parseIngredient), steps: rec.steps, notes: rec.why ? 'Chef: ' + rec.why : '', source: 'ai', sourceUrl: '' };
+  }
+  function ensureSaved(rec) {
+    if (!recipeById(rec._id)) { const d = aiRecipeToDraft(rec); saveRecipe({ ...d, created: Date.now(), updated: Date.now(), image: '', author: 'Chef' }); }
+    return rec._id;
+  }
+  function dayIndex(name) {
+    const n = name.toLowerCase();
+    if (n.startsWith('today')) return (new Date().getDay() + 6) % 7;
+    if (n.startsWith('tomorrow')) return (new Date().getDay() + 7) % 7;
+    const i = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'].findIndex((d) => n.startsWith(d));
+    return i;
+  }
+
+  function botHTML(m, idx) {
+    if (m.error) return `<div class="msg bot err"><div class="bubble"><p>${esc(m.text)}</p></div></div>`;
+    const paras = esc(m.text).split(/\n{2,}/).map((p) => `<p>${p.replace(/\n/g, '<br>')}</p>`).join('');
+    const saved = (m.saved || []).filter((id) => recipeById(id)).map((id) => `<button class="chip" data-chef-open="${id}">📖 ${esc(recipeById(id).title)}</button>`).join('');
+    const recs = (m.recipes || []).map((r, i) => `
+      <div class="rec-card"><b>${esc(r.title)}</b>
+        <div class="why">${esc(r.why || '')}${r.why ? ' · ' : ''}${r.ingredients.length} ingredients${r.totalTime ? ` · ${fmtTime(r.totalTime)}` : ''}</div>
+        <div class="row"><button class="btn small primary" data-chef-view="${idx}:${i}">${recipeById(r._id) ? 'Saved ✓ · View' : 'View & save'}</button><button class="btn small ghost" data-chef-list="${idx}:${i}">+ Grocery list</button></div></div>`).join('');
+    let plan = '';
+    if ((m.plan || []).length) {
+      const rows = m.plan.map((p) => { const r = resolvePlanRecipe(m, p.recipe); const title = r ? (r.id ? recipeById(r.id).title : r.rec.title) : p.recipe; return `<tr><td>${esc(p.day)}</td><td>${esc(MEAL_LABEL[p.meal])}</td><td>${esc(title)}</td></tr>`; }).join('');
+      plan = `<div class="plan-box"><table>${rows}</table><div class="row"><button class="btn small primary" data-chef-apply="${idx}">${m.applied ? 'Added to plan ✓' : 'Add to meal plan'}</button><button class="btn small ghost" data-chef-apply-list="${idx}">Plan + grocery list</button></div></div>`;
+    }
+    return `<div class="msg bot"><div class="bubble">${paras}${saved ? `<div class="saved-chips">${saved}</div>` : ''}</div>${recs ? `<div class="rec-cards">${recs}</div>` : ''}${plan}</div>`;
+  }
+
+  function renderChef() {
+    if (!$('#chefLog')) return;
+    const c = AI.caps();
+    $('#chefSetup').hidden = c.ready;
+    $('#chefForm').hidden = !c.ready;
+    $('#chefClear').hidden = !chat.length;
+    $('#chefSub').textContent = c.ready ? `Recipe ideas and meal plans · ${c.label}` : '';
+    if (!c.ready) { $('#chefLog').innerHTML = ''; return; }
+    const log = chat.map((m, i) => m.role === 'user' ? `<div class="msg user">${esc(m.text)}</div>` : botHTML(m, i)).join('');
+    const sugg = !chat.length ? `<div class="msg bot"><div class="bubble"><p>Hi! I can suggest recipes, use up what you have, or plan your week${state.recipes.length ? ` from your ${state.recipes.length} saved recipe${state.recipes.length === 1 ? '' : 's'}` : ''}. Try one:</p></div></div><div class="suggest">${SUGGESTIONS.map((t) => `<button data-sugg="${esc(t)}">${esc(t)}</button>`).join('')}</div>` : '';
+    $('#chefLog').innerHTML = sugg + log + (chefBusy ? '<div class="msg bot"><div class="bubble typing">Chef is thinking…</div></div>' : '');
+  }
+
+  async function sendChef(text) {
+    text = String(text || '').trim();
+    if (!text || chefBusy) return;
+    chat.push({ role: 'user', text }); chefBusy = true; saveChat(); renderChef();
+    $('#chefInput').value = ''; autoGrow();
+    window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
+    try {
+      const raw = await AI.generate({ system: chefSystem(), messages: chefHistory(), json: true });
+      chat.push({ role: 'assistant', ...normalizeChef(window.SauceAI.parseJSON(raw), raw) });
+    } catch (e) {
+      chat.push({ role: 'assistant', error: true, text: aiErrorText(e) });
+    }
+    chefBusy = false; saveChat(); renderChef();
+    setTimeout(() => { const msgs = $$('#chefLog .msg.bot'); const last = msgs[msgs.length - 1]; if (last) last.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 30);
+  }
+
+  function applyChefPlan(idx, alsoList) {
+    const m = chat[idx]; if (!m || !m.plan) return;
+    const days = weekDays();
+    let n = 0; const usedIds = {};
+    m.plan.forEach((p) => {
+      const di = dayIndex(p.day); if (di < 0) return;
+      const r = resolvePlanRecipe(m, p.recipe); if (!r) return;
+      const id = r.id || ensureSaved(r.rec);
+      setSlot(dateKey(days[di]), p.meal, { id, locked: false });
+      usedIds[id] = (usedIds[id] || 0) + 1; n++;
+      if (!planMeals().includes(p.meal)) state.settings.planMeals = MEALS.filter((x) => [...planMeals(), p.meal].includes(x));
+    });
+    saveSettings(); savePlan();
+    if (alsoList) {
+      for (const [id, times] of Object.entries(usedIds)) {
+        const r = recipeById(id); if (!r) continue;
+        state.grocery = C.mergeIntoGrocery(state.grocery, (r.ingredients || []).filter((i) => !(state.settings.skipStaples && isStaple(i))), { recipeId: id, scale: times }).list;
+      }
+      saveGrocery();
+    }
+    m.applied = true; saveChat(); renderChef();
+    toast(`Planned ${n} meal${n === 1 ? '' : 's'}${alsoList ? ' and updated your list' : ''}`);
+  }
+
+  $('#chefLog').addEventListener('click', (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    const d = b.dataset;
+    if (d.sugg) return sendChef(d.sugg);
+    if (d.chefOpen) return openRecipe(d.chefOpen);
+    if (d.chefView) { const [mi, ri] = d.chefView.split(':').map(Number); const rec = chat[mi].recipes[ri]; return recipeById(rec._id) ? openRecipe(rec._id) : openEditor(aiRecipeToDraft(rec), { isNew: true }); }
+    if (d.chefList) { const [mi, ri] = d.chefList.split(':').map(Number); const rec = chat[mi].recipes[ri]; const ings = rec.ingredients.map(C.parseIngredient).filter((i) => !(state.settings.skipStaples && isStaple(i))); state.grocery = C.mergeIntoGrocery(state.grocery, ings, recipeById(rec._id) ? { recipeId: rec._id } : {}).list; saveGrocery(); return toast(`Added ${ings.length} items to your list`); }
+    if (d.chefApply) return applyChefPlan(+d.chefApply, false);
+    if (d.chefApplyList) return applyChefPlan(+d.chefApplyList, true);
+  });
+  $('#chefForm').addEventListener('submit', (e) => { e.preventDefault(); sendChef($('#chefInput').value); });
+  $('#chefInput').addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey && !/Android|iPhone|iPad/i.test(navigator.userAgent)) { e.preventDefault(); sendChef($('#chefInput').value); } });
+  function autoGrow() { const t = $('#chefInput'); t.style.height = 'auto'; t.style.height = Math.min(120, t.scrollHeight) + 'px'; }
+  $('#chefInput').addEventListener('input', autoGrow);
+  $('#chefClear').onclick = () => { chat = []; saveChat(); renderChef(); };
+
+
+  /* ================= Updates from GitHub Releases ================= */
+  const REPO = 'MacAttack1/saucebox';
+  const UPD_KEY = 'saucebox.update';
+  const upd = (() => { try { return { auto: true, lastCheck: 0, skip: '', ...JSON.parse(localStorage.getItem(UPD_KEY) || '{}') }; } catch (e) { return { auto: true, lastCheck: 0, skip: '' }; } })();
+  const saveUpd = () => { try { localStorage.setItem(UPD_KEY, JSON.stringify(upd)); } catch (e) {} };
+  const canUpdate = isNative || isElectron; // the web version is always the latest
+  let desktopAuto = null; // null = unknown, true = electron-updater handles it, false = notify only
+
+  function cmpVer(a, b) {
+    const pa = String(a).replace(/^[vV]/, '').split(/[.-]/).map((x) => parseInt(x, 10) || 0);
+    const pb = String(b).replace(/^[vV]/, '').split(/[.-]/).map((x) => parseInt(x, 10) || 0);
+    for (let i = 0; i < 3; i++) { if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) > (pb[i] || 0) ? 1 : -1; }
+    return 0;
+  }
+  function pickAsset(assets) {
+    const find = (re) => (assets || []).find((a) => re.test(a.name));
+    if (Platform.kind === 'android') return find(/\.apk$/i);
+    if (Platform.kind === 'ios') return find(/\.ipa$/i);
+    if (isElectron) {
+      const p = window.sauceboxNative.platform, arch = window.sauceboxNative.arch;
+      if (p === 'win32') return find(/Setup.*\.exe$/i) || find(/\.exe$/i);
+      if (p === 'darwin') return find(new RegExp(`${arch}\\.dmg$`, 'i')) || find(/\.dmg$/i);
+      if (p === 'linux') return find(/\.AppImage$/i) || find(/\.deb$/i);
+    }
+    return null;
+  }
+  function openExternal(url) {
+    if (isElectron) return window.sauceboxNative.openExternal(url);
+    const B = cap && cap.Plugins && cap.Plugins.Browser;
+    if (B) return B.open({ url }).catch(() => window.open(url, '_system'));
+    window.open(url, '_blank');
+  }
+  function releaseNotes(body) {
+    return String(body || '').replace(/<!--[\s\S]*?-->/g, '').replace(/\*\*Full Changelog\*\*.*$/s, '').replace(/^#+\s*/gm, '').replace(/\*\*/g, '').trim().slice(0, 1500);
+  }
+
+  function showUpdateSheet(rel, opts = {}) {
+    const version = String(rel.tag_name || '').replace(/^[vV]/, '');
+    const asset = pickAsset(rel.assets);
+    const notes = releaseNotes(rel.body);
+    const howTo = Platform.kind === 'android'
+      ? 'Tap Download, then open the file and tap Install. Your recipes stay on the phone.'
+      : Platform.kind === 'ios' ? 'Download the new .ipa and install it with Sideloadly or AltStore like before.'
+      : 'Download and run the installer. It replaces the old version.';
+    openSheet('Update available', `
+      <div style="height:14px"></div>
+      <h2 class="rtitle">Saucebox ${esc(version)} is out</h2>
+      <p class="hint">You have ${esc(VERSION)}. ${esc(howTo)}</p>
+      ${notes ? `<div class="section-h"><h3>What’s new</h3></div><p style="white-space:pre-wrap;line-height:1.5">${esc(notes)}</p>` : ''}
+      <button class="link" id="updSkip" style="margin-top:12px">Skip this version</button>`,
+      `<button class="btn primary wide" id="updGo">${asset ? `Download ${esc(asset.name.replace(/^.*\.(\w+)$/, '.$1'))}` : 'Open the release page'}</button>`);
+    $('#updGo').onclick = () => { openExternal(asset ? asset.browser_download_url : rel.html_url); closeSheet(); };
+    $('#updSkip').onclick = () => { upd.skip = version; saveUpd(); closeSheet(); toast(`Won’t remind you about ${version}`); };
+  }
+
+  async function checkForUpdates(manual = false) {
+    if (!canUpdate) return;
+    upd.lastCheck = Date.now(); saveUpd();
+    // Windows installer / Linux AppImage: download in the background and install on restart
+    if (isElectron && window.sauceboxNative.updater && desktopAuto !== false) {
+      const r = await window.sauceboxNative.updater.check().catch(() => ({ supported: false }));
+      desktopAuto = !!r.supported;
+      if (desktopAuto) { if (manual) toast(r.error ? 'Couldn’t check: ' + r.error : (r.version && cmpVer(r.version, VERSION) > 0 ? `Downloading ${r.version}…` : 'You’re up to date')); return; }
+    }
+    try {
+      const res = await Platform.request({ url: `https://api.github.com/repos/${REPO}/releases/latest`, headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'Saucebox' } });
+      if (res.status === 404) { if (manual) toast('No releases published yet'); return; }
+      if (res.status >= 400) throw new Error('GitHub said ' + res.status);
+      const rel = JSON.parse(res.text);
+      const latest = String(rel.tag_name || '').replace(/^[vV]/, '');
+      if (cmpVer(latest, VERSION) > 0 && (manual || upd.skip !== latest)) showUpdateSheet(rel);
+      else if (manual) toast(`You’re up to date (${VERSION})`);
+    } catch (e) { if (manual) toast('Couldn’t check for updates. Are you online?'); }
+  }
+
+  if (isElectron && window.sauceboxNative.updater) {
+    window.sauceboxNative.updater.onEvent((ev) => {
+      const bar = $('#updateBar');
+      if (ev.type === 'progress') { bar.hidden = false; bar.innerHTML = `<span>⬇️ Downloading update… ${ev.percent}%</span>`; }
+      if (ev.type === 'downloaded') {
+        bar.hidden = false;
+        bar.innerHTML = `<span>✨ Saucebox ${esc(ev.version)} is ready</span><button class="btn small primary" id="updRestart">Restart now</button>`;
+        $('#updRestart').onclick = () => window.sauceboxNative.updater.install();
+      }
+      if (ev.type === 'error') { bar.hidden = true; desktopAuto = false; }
+    });
+  }
+
+  function renderUpdateSettings() {
+    $('#updCard').hidden = !canUpdate;
+    $('#setAutoUpdate').checked = upd.auto;
+    $('#updInfo').textContent = `Version ${VERSION}${upd.lastCheck ? ` · last checked ${new Date(upd.lastCheck).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}` : ''}`;
+  }
+  $('#setAutoUpdate').addEventListener('change', (e) => { upd.auto = e.target.checked; saveUpd(); });
+  $('#checkUpdBtn').onclick = async () => { $('#checkUpdBtn').disabled = true; await checkForUpdates(true); $('#checkUpdBtn').disabled = false; renderUpdateSettings(); };
+  // check shortly after launch (at most every 6 hours), and when the app comes back to the foreground
+  function maybeAutoCheck() { if (canUpdate && upd.auto && Date.now() - upd.lastCheck > 6 * 3600e3) checkForUpdates(false).then(renderUpdateSettings); }
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) maybeAutoCheck(); });
+
   /* ================= Settings ================= */
   function renderSettings() {
     $('#setAutoAdd').checked = state.settings.autoAdd; $('#setSkipStaples').checked = state.settings.skipStaples; $('#setUseAI').checked = state.settings.useAI;
@@ -767,5 +1182,7 @@ Rules: each ingredient is one line with its quantity and unit as written (e.g. "
     ? `Running as the ${Platform.kind === 'desktop' ? 'desktop' : Platform.kind === 'ios' ? 'iPhone' : 'Android'} app — link import is on.`
     : 'Web version — paste captions or screenshots. Install the app for one-tap link import and share-to-app.';
   renderRecipes(); renderGrocery(); renderSettings(); renderPlan();
+  refreshAIUI(); renderUpdateSettings();
   initCloud(); initAI(); checkShareIntent();
+  setTimeout(maybeAutoCheck, 3000);
 })();

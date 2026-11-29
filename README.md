@@ -22,12 +22,38 @@ One codebase (`www/`) runs everywhere:
 6. If a caption only says "recipe on my blog", the app follows that link automatically.
 7. **Paste text**: drop in any caption or recipe and the parser pulls out quantities, units and steps.
 
+## AI (free)
+Settings → AI. Keys stay on the device.
+- **Google Gemini**: recommended. Get a free key at https://aistudio.google.com/apikey. It watches TikTok / Reels / YouTube videos (sound + on-screen text). Leave the model blank and the app picks the newest Flash model.
+- **OpenRouter**: free key at https://openrouter.ai/keys; `openrouter/free` routes to free models. Reads captions and screenshots and watches videos frame by frame.
+- **Ollama**: free models running on your PC (desktop app).
+- **Custom**: any OpenAI-compatible API (Groq, LM Studio…).
+- The Claude-hosted web version uses Claude, built in.
+
+**Importing with AI:** recipe sites use their structured data. For social posts, AI reads the caption first, and if there's no recipe in it, downloads the video and watches it. You can also save a video to your phone and pick it under Import → Video, or tap **🎬 Watch the video** in the editor.
+
+**Chef tab:** ask for ideas, recipes around what you have, or a week of meals. It knows your saved recipes, this week's plan and your grocery list. New recipes save with one tap; plans drop straight into the Plan tab (optionally adding everything to the grocery list).
+
 ## Meal plan
 - **Plan** tab shows Monday–Sunday with Breakfast / Lunch / Dinner slots (pick which meals you plan).
 - **🎲 Randomize week** fills the week with recipes you've saved, without repeating any recipe until it runs out and never serving the same meal two days in a row.
 - 🔒 lock the meals you want to keep, then hit Randomize again to re-roll the rest. 🎲 on a single slot re-rolls just that one.
 - Tag recipes as *Good for* Breakfast/Lunch/Dinner in the editor so Randomize puts oats at breakfast and chili at dinner.
 - **Add week to list** puts every planned recipe's ingredients on the grocery list (doubled if a recipe is planned twice).
+
+## Updates
+- On launch (at most every 6 hours) the app checks the latest GitHub Release. Settings → Updates has **Check for updates** and an on/off switch.
+- **Windows (installer) and Linux (AppImage):** downloads in the background and shows **Restart now**.
+- **Android:** shows what's new + a Download button for the new APK, which installs over the old app.
+- **iPhone / Mac / portable .exe / .deb:** shows what's new + a download link.
+- Publishing a release with tag `vX.Y.Z` sets that version inside every build automatically (`scripts/set-version.js`).
+
+### Android signing (one-time)
+Android only installs an update over the old app if both are signed with the same key. Add two repo secrets
+(Settings → Secrets and variables → Actions → New repository secret):
+- `ANDROID_KEYSTORE_BASE64`: the contents of ANDROID_KEYSTORE_BASE64.txt
+- `ANDROID_KEYSTORE_PASSWORD`: the contents of ANDROID_KEYSTORE_PASSWORD.txt
+Keep those two files somewhere safe and never commit them. If the key is lost, the next APK needs an uninstall/reinstall.
 
 ## Build without a computer (GitHub Actions)
 1. Create a repo (e.g. `MacAttack1/saucebox`) and push this folder.
@@ -50,6 +76,7 @@ Code on the Go: run `npm run android:init` once on a PC (or let CI do it), then 
 
 ## Project layout
 ```
+www/ai.js        AI providers (Gemini, OpenRouter, Ollama, Claude) + video frames
 www/core.js      import engine + ingredient parser (pure JS, no dependencies)
 www/app.js       UI, storage, platform bridges
 www/styles.css   design

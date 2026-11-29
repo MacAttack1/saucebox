@@ -13,8 +13,9 @@
 <div id="app">
   <header class="topbar">
     <div class="brand"><span class="logo" aria-hidden="true">🥣</span><span>Saucebox</span></div>
-    <div id="syncBadge" class="sync" hidden></div>
+    <div class="row"><div id="syncBadge" class="sync" hidden></div><button class="icon-btn" data-go="settings" aria-label="Settings">⚙️</button></div>
   </header>
+  <div id="updateBar" class="update-bar" hidden></div>
 
   <main>
     <!-- RECIPES -->
@@ -77,17 +78,36 @@
       </div>
 
       <div id="photoCard" class="card import-card" hidden>
-        <label class="lbl">Screenshots or photos</label>
-        <p class="hint">Screenshot a recipe video, a cookbook page or a handwritten card. Claude reads it for you.</p>
+        <label class="lbl">Video or screenshots</label>
+        <p class="hint" id="mediaHint">Save the TikTok/Reel to your phone, or screenshot a recipe, cookbook page or handwritten card. AI watches or reads it for you.</p>
         <label class="drop" id="dropZone">
-          <input id="photoInput" type="file" accept="image/*" multiple hidden>
-          <span>📸 Choose images</span>
+          <input id="photoInput" type="file" accept="image/*,video/*" multiple hidden>
+          <span>🎬 Choose a video or 📸 images</span>
         </label>
         <div id="photoThumbs" class="thumbs"></div>
-        <button id="importPhotoBtn" class="btn wide" disabled>Read recipe from images</button>
+        <button id="importPhotoBtn" class="btn wide" disabled>Get the recipe</button>
       </div>
 
       <button class="btn ghost wide" id="manualBtn">Type a recipe in yourself</button>
+    </section>
+
+    <!-- CHEF -->
+    <section id="view-chef" class="view">
+      <div class="page-head chef-head">
+        <div class="row between"><h1>Chef</h1><button class="link" id="chefClear">New chat</button></div>
+        <p class="hint" id="chefSub"></p>
+      </div>
+      <div id="chefLog" class="chat"></div>
+      <div id="chefSetup" class="empty" hidden>
+        <div class="empty-art">👩‍🍳</div>
+        <h2>Meet Chef</h2>
+        <p>Ask for dinner ideas, recipes built around what you have, or a full week of meals. It uses free AI models. Add a free key once in Settings.</p>
+        <button class="btn primary" data-go="settings">Set up free AI</button>
+      </div>
+      <form id="chefForm" class="chat-input">
+        <textarea id="chefInput" class="input" rows="1" placeholder="Ask Chef… e.g. plan 5 cheap dinners"></textarea>
+        <button class="btn primary" id="chefSend" type="submit" aria-label="Send">➤</button>
+      </form>
     </section>
 
     <!-- GROCERY -->
@@ -121,7 +141,51 @@
       <div class="card">
         <label class="toggle"><span><b>Auto-add ingredients</b><small>When you save an imported recipe, its ingredients go straight to the grocery list.</small></span><input type="checkbox" id="setAutoAdd"><i></i></label>
         <label class="toggle"><span><b>Skip staples</b><small>Leave salt, pepper, water and cooking spray off the list.</small></span><input type="checkbox" id="setSkipStaples"><i></i></label>
-        <label class="toggle" id="aiToggleRow"><span><b>Use Claude to read captions</b><small>Cleaner results from messy social captions. Falls back to the built-in parser.</small></span><input type="checkbox" id="setUseAI"><i></i></label>
+        <label class="toggle" id="aiToggleRow"><span><b>Use AI to read captions</b><small>Cleaner results from messy social captions. Falls back to the built-in parser.</small></span><input type="checkbox" id="setUseAI"><i></i></label>
+      </div>
+      <div class="card" id="aiCard">
+        <h3>AI</h3>
+        <p class="hint" id="aiStatus"></p>
+        <div id="aiConfig">
+          <label class="lbl" for="aiProvider">Provider</label>
+          <select id="aiProvider" class="input">
+            <option value="auto">Automatic</option>
+            <option value="gemini">Google Gemini (free key, watches videos)</option>
+            <option value="openrouter">OpenRouter free models</option>
+            <option value="ollama">Ollama (on this computer)</option>
+            <option value="custom">Other OpenAI-compatible (Groq, LM Studio…)</option>
+          </select>
+          <div class="aip" data-p="gemini auto">
+            <p class="hint">Recommended. Free key from Google AI Studio; it can watch TikToks, Reels and YouTube videos. <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Get a free key ↗</a></p>
+            <input id="aiGeminiKey" class="input" type="password" placeholder="Gemini API key" autocomplete="off">
+            <input id="aiGeminiModel" class="input" placeholder="Model (leave blank for the newest Flash)">
+          </div>
+          <div class="aip" data-p="openrouter auto">
+            <p class="hint">Free key; <code>openrouter/free</code> picks a free model for each request. Reads captions and screenshots; watches videos frame by frame. <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">Get a free key ↗</a></p>
+            <input id="aiOpenrouterKey" class="input" type="password" placeholder="OpenRouter API key" autocomplete="off">
+            <input id="aiOpenrouterModel" class="input" placeholder="openrouter/free">
+          </div>
+          <div class="aip" data-p="ollama">
+            <p class="hint">Runs models on your own PC for free (desktop app). Install Ollama, then run <code>ollama pull llama3.2</code>.</p>
+            <input id="aiOllamaUrl" class="input" placeholder="http://localhost:11434">
+            <input id="aiOllamaModel" class="input" placeholder="llama3.2">
+          </div>
+          <div class="aip" data-p="custom">
+            <p class="hint">Any OpenAI-compatible API, e.g. Groq (<code>https://api.groq.com/openai/v1</code>).</p>
+            <input id="aiCustomUrl" class="input" placeholder="Base URL">
+            <input id="aiCustomKey" class="input" type="password" placeholder="API key" autocomplete="off">
+            <input id="aiCustomModel" class="input" placeholder="Model name">
+          </div>
+          <button class="btn small primary" id="aiSave">Save &amp; test</button>
+          <p class="hint">Keys stay on this device and are never synced.</p>
+        </div>
+        <label class="toggle"><span><b>Watch videos</b><small>When a post’s caption has no recipe, AI watches the video for it.</small></span><input type="checkbox" id="setWatch"><i></i></label>
+      </div>
+      <div class="card" id="updCard" hidden>
+        <h3>Updates</h3>
+        <p class="hint" id="updInfo"></p>
+        <label class="toggle"><span><b>Check automatically</b><small>Looks for new releases on GitHub when the app opens.</small></span><input type="checkbox" id="setAutoUpdate"><i></i></label>
+        <button class="btn small" id="checkUpdBtn">Check for updates</button>
       </div>
       <div class="card">
         <h3>Backup</h3>
@@ -144,8 +208,8 @@
     <button data-go="recipes" class="tab active"><span>📖</span>Recipes</button>
     <button data-go="plan" class="tab"><span>🗓️</span>Plan</button>
     <button data-go="import" class="tab import-tab"><span class="plus">＋</span>Import</button>
+    <button data-go="chef" class="tab"><span>👩‍🍳</span>Chef</button>
     <button data-go="grocery" class="tab"><span>🛒</span>List<em id="tabCount" hidden></em></button>
-    <button data-go="settings" class="tab"><span>⚙️</span>Settings</button>
   </nav>
 </div>
 
@@ -176,6 +240,7 @@
 <div id="toast" class="toast" hidden></div>
 
 <script src="core.js"></script>
+<script src="ai.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

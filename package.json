@@ -1,7 +1,7 @@
 {
   "name": "saucebox",
   "productName": "Saucebox",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Import recipes from TikTok, Instagram, YouTube, Pinterest and recipe sites \u2014 ingredients go straight to your grocery list.",
   "author": "MacAttack1",
   "license": "UNLICENSED",
@@ -19,8 +19,10 @@
   "dependencies": {
     "@capacitor/android": "^7.0.0",
     "@capacitor/app": "^7.0.0",
+    "@capacitor/browser": "^7.0.0",
     "@capacitor/core": "^7.0.0",
     "@capacitor/ios": "^7.0.0",
+    "electron-updater": "^6.3.9",
     "send-intent": "^7.0.0"
   },
   "devDependencies": {
@@ -39,7 +41,9 @@
     "files": [
       "electron/**",
       "www/**",
-      "package.json"
+      "package.json",
+      "!node_modules/@capacitor/**",
+      "!node_modules/send-intent/**"
     ],
     "icon": "assets/icon-only.png",
     "win": {
@@ -79,8 +83,17 @@
         "deb"
       ],
       "category": "Utility",
-      "maintainer": "MacAttack1 <MacAttack1@users.noreply.github.com>",
-      "artifactName": "Saucebox-${version}-${arch}.${ext}"
-    }
-  }
+      "artifactName": "Saucebox-${version}-${arch}.${ext}",
+      "maintainer": "MacAttack1 <MacAttack1@users.noreply.github.com>"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "MacAttack1",
+        "repo": "saucebox",
+        "releaseType": "release"
+      }
+    ]
+  },
+  "repository": "https://github.com/MacAttack1/saucebox"
 }

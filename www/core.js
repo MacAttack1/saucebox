@@ -336,9 +336,9 @@
     // explode comma-separated ingredient runs on one line
     const exploded = [];
     for (const l of lines) {
-      if (l.length > 50 && (l.match(/,/g) || []).length >= 2 && /\d/.test(l)) {
+      if (l.length > 15 && (l.match(/,/g) || []).length >= 1 && /\d/.test(l)) {
         const parts = l.split(/,\s*(?=(?:\d|[½⅓⅔¼¾⅛]|a |an |one |two |three |salt|pepper))/i);
-        if (parts.length >= 3 && parts.filter(looksLikeIngredient).length >= Math.ceil(parts.length * 0.6)) { exploded.push(...parts); continue; }
+        if (parts.length >= 2 && parts.filter(looksLikeIngredient).length >= Math.ceil(parts.length * 0.6)) { exploded.push(...parts); continue; }
       }
       exploded.push(l);
     }
@@ -395,6 +395,28 @@
     try { return JSON.parse('"' + m[1] + '"'); } catch (e) { return m[1].replace(/\\n/g, '\n'); }
   }
 
+  function canonicalYouTube(url) {
+    const m = String(url).match(/(?:youtu\.be\/|v=|shorts\/|embed\/|live\/)([\w-]{11})/);
+    return m ? 'https://www.youtube.com/watch?v=' + m[1] : url;
+  }
+
+  /** TikTok embeds the post (caption + video address) as JSON in the page. */
+  function tiktokData(html) {
+    const out = { desc: '', video: '', cover: '' };
+    const grab = (id) => { const m = html.match(new RegExp(`<script[^>]+id="${id}"[^>]*>([\\s\\S]*?)<\/script>`)); if (!m) return null; try { return JSON.parse(m[1]); } catch (e) { return null; } };
+    let item = null;
+    const u = grab('__UNIVERSAL_DATA_FOR_REHYDRATION__');
+    if (u) { const scope = u.__DEFAULT_SCOPE__ || {}; const d = scope['webapp.video-detail'] || scope['webapp.reflow.video.detail'] || {}; item = d.itemInfo && d.itemInfo.itemStruct; }
+    if (!item) { const s = grab('SIGI_STATE'); if (s && s.ItemModule) item = Object.values(s.ItemModule)[0]; }
+    if (item) {
+      out.desc = item.desc || '';
+      const v = item.video || {};
+      out.video = v.playAddr || v.downloadAddr || (v.bitrateInfo && v.bitrateInfo[0] && v.bitrateInfo[0].PlayAddr && v.bitrateInfo[0].PlayAddr.UrlList && v.bitrateInfo[0].PlayAddr.UrlList[0]) || '';
+      out.cover = v.cover || v.originCover || '';
+    }
+    return out;
+  }
+
   function firstExternalLink(text) {
     const urls = String(text || '').match(/https?:\/\/[^\s<>"']+/gi) || [];
     return urls.find((u) => !/(tiktok|instagram|youtube|youtu\.be|facebook|pinterest|linktr\.ee|bit\.ly\/?$)/i.test(u)) || '';
@@ -416,8 +438,23 @@
     }
 
     let html = '';
+    let video = null;
+    if (source === 'youtube') video = { youtube: canonicalYouTube(url) };
     if (!caption || source === 'web' || source === 'pinterest') {
       html = await fetchText(url);
+    } else if (source === 'tiktok') {
+      // caption came from oEmbed; the page is still worth a try for the video file
+      try { html = await fetchText(url); } catch (e) { html = ''; }
+    }
+    if (html && source === 'tiktok') {
+      const t = tiktokData(html);
+      if (t.desc && t.desc.length > caption.length) caption = t.desc;
+      if (t.video) video = { url: t.video, referer: url };
+      if (!image && t.cover) image = t.cover;
+    }
+    if (html && !video && ['instagram', 'facebook', 'x'].includes(source)) {
+      const v = getMeta(html, 'og:video:secure_url') || getMeta(html, 'og:video:url') || getMeta(html, 'og:video');
+      if (v) video = { url: v, referer: url };
     }
 
     if (html) {
@@ -425,11 +462,11 @@
       if (lds.length) {
         const r = recipeFromLd(lds[0], source === 'web' ? url : asText(lds[0].url) || url);
         r.source = source; r.sourceUrl = url;
-        if (r.ingredients.length) return { recipe: r };
+        if (r.ingredients.length) return { recipe: r, structured: true };
       }
       const micro = microdataIngredients(html);
       if (micro.length >= 2) {
-        return { recipe: { title: getTitle(html), image: getMeta(html, 'og:image'), servings: null, ingredients: micro.map(parseIngredient), steps: [], notes: '', sourceUrl: url, source } };
+        return { structured: true, recipe: { title: getTitle(html), image: getMeta(html, 'og:image'), servings: null, ingredients: micro.map(parseIngredient), steps: [], notes: '', sourceUrl: url, source } };
       }
       title = title || getTitle(html);
       image = image || getMeta(html, 'og:image');
@@ -460,7 +497,7 @@
       image, servings: null, ingredients: parsed.ingredients, steps: parsed.steps, notes: '', sourceUrl: url, source, author,
     };
     recipe.title = String(recipe.title).replace(/\s*\|\s*(TikTok|Instagram|YouTube|Facebook|Pinterest).*$/i, '').replace(/ on (TikTok|Instagram)$/i, '').slice(0, 120);
-    return { recipe, caption, needsHelp: recipe.ingredients.length === 0 };
+    return { recipe, caption, video, needsHelp: recipe.ingredients.length === 0 };
   }
 
   /* ---------- grocery merge ---------- */
@@ -486,6 +523,6 @@
 
   function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
 
-  const Core = { parseIngredient, formatQty, ingredientText, categorize, groceryKey, extractJsonLdRecipes, recipeFromLd, parseRecipeText, detectSource, extractUrl, importFromUrl, mergeIntoGrocery, getMeta, getTitle, uid, CAT_LABEL, CAT_ORDER, SOURCE_LABEL, looksLikeIngredient };
+  const Core = { tiktokData, canonicalYouTube, parseIngredient, formatQty, ingredientText, categorize, groceryKey, extractJsonLdRecipes, recipeFromLd, parseRecipeText, detectSource, extractUrl, importFromUrl, mergeIntoGrocery, getMeta, getTitle, uid, CAT_LABEL, CAT_ORDER, SOURCE_LABEL, looksLikeIngredient };
   if (typeof module !== 'undefined' && module.exports) module.exports = Core; else root.Core = Core;
 })(typeof window !== 'undefined' ? window : globalThis);
