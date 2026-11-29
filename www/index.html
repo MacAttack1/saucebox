@@ -13,11 +13,14 @@
 <div id="app">
   <header class="topbar">
     <div class="brand"><span class="logo" aria-hidden="true">🥣</span><span>Saucebox</span></div>
-    <div class="row"><div id="syncBadge" class="sync" hidden></div><button class="icon-btn" data-go="settings" aria-label="Settings">⚙️</button></div>
+    <div class="row"><div id="syncBadge" class="sync" hidden></div><button class="icon-btn" data-go="settings" aria-label="Settings">⚙️</button><button class="icon-btn avatar-btn" id="acctBtn" aria-label="Account" hidden>👤</button></div>
   </header>
   <div id="updateBar" class="update-bar" hidden></div>
 
   <main>
+    <!-- WELCOME / SIGN IN (shown when accounts are switched on and nobody is signed in) -->
+    <section id="view-auth" class="view"></section>
+
     <!-- RECIPES -->
     <section id="view-recipes" class="view active">
       <div class="page-head">
@@ -239,8 +242,10 @@
 <div id="loading" class="loading" hidden><div class="spinner"></div><p id="loadingMsg">Working…</p></div>
 <div id="toast" class="toast" hidden></div>
 
+<script src="config.js"></script>
 <script src="core.js"></script>
 <script src="ai.js"></script>
+<script src="account.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

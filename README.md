@@ -22,6 +22,14 @@ One codebase (`www/`) runs everywhere:
 6. If a caption only says "recipe on my blog", the app follows that link automatically.
 7. **Paste text**: drop in any caption or recipe and the parser pulls out quantities, units and steps.
 
+## Accounts, families & Saucebox Plus
+Optional. See **docs/SETUP.md** (about 15 minutes with a free Supabase project).
+- Sign-in / create-account home screen (with "Use without an account")
+- Recipes, grocery list, meal plan and settings sync across devices
+- Families: create one, share the 6-character invite code, see each other's shared recipes
+- Saucebox Plus subscriptions: App Store / Google Play through RevenueCat, desktop through Stripe
+- Server-side rules (Row Level Security) are tested in `supabase/tests`
+
 ## AI (free)
 Settings → AI. Keys stay on the device.
 - **Google Gemini**: recommended. Get a free key at https://aistudio.google.com/apikey. It watches TikTok / Reels / YouTube videos (sound + on-screen text). Leave the model blank and the app picks the newest Flash model.
@@ -76,6 +84,10 @@ Code on the Go: run `npm run android:init` once on a PC (or let CI do it), then 
 
 ## Project layout
 ```
+www/config.js    your Supabase / payment keys (empty = offline-only app)
+www/account.js   sign in, sync, families, Plus
+supabase/        database schema, billing webhooks, tests
+docs/SETUP.md    accounts + payments setup guide
 www/ai.js        AI providers (Gemini, OpenRouter, Ollama, Claude) + video frames
 www/core.js      import engine + ingredient parser (pure JS, no dependencies)
 www/app.js       UI, storage, platform bridges

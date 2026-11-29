@@ -1,0 +1,18 @@
+import { planFromRevenueCat as rc, planFromStripeSubscription as st, safeEqual } from '../functions/_shared/plan.mjs';
+import assert from 'node:assert/strict';
+const u = '00000000-0000-0000-0000-00000000000a';
+const exp = Date.parse('2027-01-01T00:00:00Z');
+assert.deepEqual(rc({ type: 'INITIAL_PURCHASE', app_user_id: u, expiration_at_ms: exp, store: 'APP_STORE', entitlement_ids: ['plus'] }), { userId: u, update: { plan: 'plus', plan_expires_at: '2027-01-01T00:00:00.000Z', plan_source: 'app_store' } });
+assert.equal(rc({ type: 'RENEWAL', app_user_id: u, expiration_at_ms: exp, store: 'PLAY_STORE' }).update.plan_source, 'play_store');
+assert.equal(rc({ type: 'CANCELLATION', app_user_id: u, expiration_at_ms: exp }).update.plan, 'plus', 'cancel keeps plus until expiry');
+assert.deepEqual(rc({ type: 'EXPIRATION', app_user_id: u }).update, { plan: 'free', plan_expires_at: null, plan_source: null });
+assert.equal(rc({ type: 'INITIAL_PURCHASE', app_user_id: '$RCAnonymousID:abc' }), null, 'anonymous ignored');
+assert.equal(rc({ type: 'INITIAL_PURCHASE', app_user_id: u, entitlement_ids: ['other'] }), null, 'other entitlement ignored');
+assert.equal(rc({ type: 'TEST', app_user_id: u }), null);
+assert.equal(rc(null), null);
+assert.deepEqual(st({ status: 'active', items: { data: [{ current_period_end: 1798761600 }] } }), { plan: 'plus', plan_expires_at: '2027-01-01T00:00:00.000Z', plan_source: 'stripe' });
+assert.equal(st({ status: 'active', current_period_end: 1798761600 }).plan_expires_at, '2027-01-01T00:00:00.000Z', 'older Stripe API shape');
+assert.equal(st({ status: 'canceled' }).plan, 'free');
+assert.equal(st({ status: 'incomplete_expired' }).plan, 'free');
+assert.ok(safeEqual('abc', 'abc')); assert.ok(!safeEqual('abc', 'abd')); assert.ok(!safeEqual('', '')); assert.ok(!safeEqual('abc', 'abcd'));
+console.log('billing mapping: all 15 checks passed');

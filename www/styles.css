@@ -233,3 +233,47 @@ code { background: var(--bg); padding: 1px 5px; border-radius: 6px; font-size: 1
 .thumbs .vid { width: 64px; height: 64px; border-radius: 10px; background: var(--ink); color: var(--bg); display: grid; place-items: center; font-size: 26px; }
 
 .update-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; background: var(--herb-soft); border-radius: 14px; padding: 10px 14px; margin: 4px 0 8px; font-weight: 700; font-size: 14px; }
+
+/* accounts */
+body.auth-mode .tabbar, body.auth-mode .topbar, body.auth-mode #updateBar { display: none !important; }
+body.auth-mode #app { padding-bottom: 24px; }
+.auth-wrap { max-width: 420px; margin: 0 auto; padding: calc(28px + var(--safe-top)) 0 20px; display: flex; flex-direction: column; gap: 16px; }
+.auth-hero { text-align: center; }
+.auth-logo { width: 84px; height: 84px; margin: 0 auto 6px; border-radius: 24px; background: var(--accent); display: grid; place-items: center; font-size: 46px; box-shadow: var(--shadow); }
+.auth-hero h1 { margin: 6px 0 4px; font-size: 38px; }
+.auth-hero p { color: var(--muted); margin: 0 auto; max-width: 300px; line-height: 1.45; }
+.auth-card { display: flex; flex-direction: column; gap: 10px; }
+.seg { display: grid; grid-template-columns: 1fr 1fr; background: var(--bg); border-radius: 12px; padding: 4px; margin-bottom: 4px; }
+.seg button { border: none; background: none; padding: 9px; border-radius: 9px; font-weight: 700; color: var(--muted); }
+.seg button.on { background: var(--surface); color: var(--ink); box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+.auth-links { display: flex; justify-content: space-between; }
+.guest-link { align-self: center; color: var(--muted); }
+.small-print { font-size: 12px; }
+.small-print a, .auth-card a { color: var(--accent); }
+.avatar-btn { font-weight: 700; margin-left: 6px; }
+.avatar-btn.signed { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.avatar { width: 46px; height: 46px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); display: grid; place-items: center; font-weight: 700; font-size: 20px; flex: none; }
+.avatar.sm { width: 30px; height: 30px; font-size: 14px; background: var(--accent-soft); color: var(--accent); }
+.acct-head { display: flex; align-items: center; gap: 12px; margin: 16px 0 12px; }
+.acct-head small { display: block; }
+.grow { flex: 1; min-width: 0; }
+.plan-badge { font-size: 12px; font-weight: 700; padding: 4px 10px; border-radius: 99px; background: var(--bg); border: 1px solid var(--line); }
+.plan-badge.plus { background: linear-gradient(135deg, #F59F00, #D9480F); color: #fff; border: none; }
+.fam-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
+.fam-head b { font-family: var(--display); font-size: 20px; }
+.members { list-style: none; margin: 0 0 12px; padding: 0; }
+.members li { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--line); }
+.members .x { background: none; border: none; color: var(--muted); font-size: 16px; }
+.invite { display: flex; align-items: center; gap: 10px; background: var(--bg); border-radius: 12px; padding: 10px 12px; margin-bottom: 10px; }
+.invite .code { flex: 1; font: 700 22px/1 ui-monospace, Menlo, Consolas, monospace; letter-spacing: .18em; }
+.code-input { text-transform: uppercase; letter-spacing: .15em; font-weight: 700; }
+.acct-actions { display: flex; flex-direction: column; gap: 10px; }
+.danger-text { color: #C0392B; }
+.danger-btn { background: #C0392B; border-color: #C0392B; color: #fff; }
+.share-toggle { background: var(--surface); border-radius: 14px; padding: 10px 14px; margin-bottom: 10px; border: none; }
+.benefits { list-style: none; padding: 0; margin: 8px 0 16px; display: grid; gap: 10px; }
+.benefits li { display: flex; gap: 12px; align-items: center; background: var(--surface); border-radius: 14px; padding: 12px; }
+.benefits small { display: block; color: var(--muted); font-size: 13px; }
+.b-ico { font-size: 24px; }
+.pay-pkgs { display: grid; gap: 8px; margin-bottom: 8px; }
+.invite .btn { white-space: nowrap; }

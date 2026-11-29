@@ -24,9 +24,10 @@ if (launcherEnd === -1) throw new Error('Could not find the launcher intent-filt
 const insertAt = launcherEnd + '</intent-filter>'.length;
 xml = xml.slice(0, insertAt) + shareFilter + xml.slice(insertAt);
 
-// One app instance: shared links arrive in the running app instead of a second copy
+// singleTop: what RevenueCat / Google Play billing needs (singleTask can cancel purchases that
+// need a bank-app check). Shared links still reach the app.
 xml = xml.replace(/(<activity[^>]*android:name="\.MainActivity"[^>]*?)android:launchMode="[^"]*"/, '$1');
-xml = xml.replace(/(<activity[^>]*android:name="\.MainActivity")/, '$1\n            android:launchMode="singleTask"');
+xml = xml.replace(/(<activity[^>]*android:name="\.MainActivity")/, '$1\n            android:launchMode="singleTop"');
 
 fs.writeFileSync(manifestPath, xml);
 console.log('Added share-to-app intent filter to AndroidManifest.xml');

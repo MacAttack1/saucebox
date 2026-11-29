@@ -17,6 +17,7 @@ fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n');
 
 const appPath = path.join(root, 'www', 'app.js');
 fs.writeFileSync(appPath, fs.readFileSync(appPath, 'utf8').replace(/const VERSION = '[^']*'/, `const VERSION = '${version}'`));
+if (!fs.readFileSync(appPath, 'utf8').includes(`const VERSION = '${version}'`)) { console.error('Could not set the version in www/app.js'); process.exit(1); }
 
 const gradle = path.join(root, 'android', 'app', 'build.gradle');
 if (fs.existsSync(gradle)) {

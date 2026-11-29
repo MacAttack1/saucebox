@@ -5,7 +5,7 @@
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
   const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const VERSION = '1.2.0';
+  const VERSION = '1.4.0';
 
   /* ================= Platform ================= */
   const cap = window.Capacitor;
@@ -119,12 +119,16 @@
   }
 
   function saveRecipe(r) {
+    r.updated = Date.now();
     const i = state.recipes.findIndex((x) => x.id === r.id);
     if (i >= 0) state.recipes[i] = r; else state.recipes.unshift(r);
     lsSet(); renderRecipes(); renderPlan(); cloudSaveRecipe(r);
+    if (Account) Account.recipeChanged(r);
   }
   function deleteRecipe(id) {
+    const gone = state.recipes.find((r) => r.id === id);
     state.recipes = state.recipes.filter((r) => r.id !== id);
+    if (Account) Account.recipeDeleted(gone);
     let touched = false;
     Object.values(state.plan).forEach((day) => Object.keys(day).forEach((m) => { if (day[m] && day[m].id === id) { delete day[m]; touched = true; } }));
     if (touched) savePlan();
@@ -135,6 +139,7 @@
   let gTimer = null;
   function saveGrocery() {
     lsSet(); renderGrocery();
+    if (Account) Account.userDataChanged();
     if (!cloud.groceryDoc) return;
     clearTimeout(gTimer);
     cloud.gPending = true;
@@ -153,6 +158,7 @@
     const cutoff = dateKey(addDays(new Date(), -70));
     Object.keys(state.plan).forEach((k) => { if (k < cutoff || !Object.keys(state.plan[k] || {}).length) delete state.plan[k]; });
     lsSet(); renderPlan();
+    if (Account) Account.userDataChanged();
     if (!cloud.planDoc) return;
     clearTimeout(pTimer); cloud.pPending = true; pTimer = setTimeout(flushPlan, 500);
   }
@@ -165,8 +171,11 @@
   }
   async function saveSettings() {
     lsSet();
+    if (Account) Account.userDataChanged();
     if (cloud.settingsDoc) try { await cloud.settingsDoc.set({ ...state.settings }); } catch (e) {}
   }
+
+  let Account = null; // set at boot when accounts are configured
 
   /* ================= AI (Claude in the web version; Gemini / OpenRouter / Ollama in the apps) ================= */
   let AI = window.SauceAI.createAI({ request: Platform.request, sample: null, sampleImages: false, canCallApis: Platform.canCallApis });
@@ -285,14 +294,16 @@ Rules: each ingredient is one line with its quantity and unit (e.g. "2 cups flou
   function renderRecipes() {
     const q = state.query.toLowerCase();
     const sources = [...new Set(state.recipes.map((r) => r.source || 'manual'))];
-    $('#filterChips').innerHTML = sources.length > 1
-      ? ['all', ...sources].map((s) => `<button class="chip ${state.filter === s ? 'on' : ''}" data-f="${s}">${s === 'all' ? 'All' : esc(C.SOURCE_LABEL[s] || s)}</button>`).join('') : '';
-    const list = state.recipes.filter((r) => (state.filter === 'all' || (r.source || 'manual') === state.filter) &&
+    const hasFamily = state.recipes.some((r) => r.familyId);
+    const chips = [...(hasFamily ? ['family'] : []), ...(sources.length > 1 ? sources : [])];
+    if (!chips.includes(state.filter)) state.filter = 'all';
+    $('#filterChips').innerHTML = chips.length ? ['all', ...chips].map((s) => `<button class="chip ${state.filter === s ? 'on' : ''}" data-f="${s}">${s === 'all' ? 'All' : s === 'family' ? '👨‍👩‍👧 Family' : esc(C.SOURCE_LABEL[s] || s)}</button>`).join('') : '';
+    const list = state.recipes.filter((r) => (state.filter === 'all' || (state.filter === 'family' ? !!r.familyId : (r.source || 'manual') === state.filter)) &&
       (!q || r.title.toLowerCase().includes(q) || (r.ingredients || []).some((i) => i.name.toLowerCase().includes(q))));
     $('#recipeGrid').innerHTML = list.map((r) => `
       <button class="rcard" data-id="${r.id}">${thumbHTML(r)}
         <div class="meta"><div class="t">${esc(r.title)}</div>
-        <div class="s">${(r.ingredients || []).length} ingredients${r.totalTime ? ' · ' + fmtTime(r.totalTime) : ''}</div></div>
+        <div class="s">${Account && Account.ownerName(r) ? `From ${esc(Account.ownerName(r))}` : `${(r.ingredients || []).length} ingredients${r.totalTime ? ' · ' + fmtTime(r.totalTime) : ''}`}${r.familyId ? ' · 👨‍👩‍👧' : ''}</div></div>
       </button>`).join('');
     $('#recipesEmpty').hidden = state.recipes.length > 0;
   }
@@ -327,14 +338,21 @@ Rules: each ingredient is one line with its quantity and unit (e.g. "2 cups flou
       openSheet(r.title, `
         ${thumbHTML(r, 'hero')}
         <h2 class="rtitle">${esc(r.title)}</h2>
-        <div class="rinfo">${src}${r.totalTime ? `<span class="pill">⏱ ${fmtTime(r.totalTime)}</span>` : ''}${r.author ? `<span class="pill">by ${esc(r.author)}</span>` : ''}</div>
+        <div class="rinfo">${src}${r.totalTime ? `<span class="pill">⏱ ${fmtTime(r.totalTime)}</span>` : ''}${r.author ? `<span class="pill">by ${esc(r.author)}</span>` : ''}${Account && Account.ownerName(r) ? `<span class="pill">👨‍👩‍👧 Shared by ${esc(Account.ownerName(r))}</span>` : ''}</div>
+        ${Account && Account.signedIn() && Account.isMine(r) && Account.family ? `<label class="toggle share-toggle"><span><b>Share with ${esc(Account.family.name)}</b><small>${r.familyId ? 'Your family can see and cook this.' : 'Only you can see this recipe.'}</small></span><input type="checkbox" id="shareR" ${r.familyId ? 'checked' : ''}><i></i></label>` : ''}
         <div class="section-h"><h3>Ingredients</h3>
           <div class="stepper"><button data-s="-">−</button><span>${label}</span><button data-s="+">+</button></div></div>
         ${ings ? `<ul class="ing-list">${ings}</ul>` : '<p class="hint">No ingredients saved. Tap Edit to add some.</p>'}
         ${steps ? `<div class="section-h"><h3>Steps</h3></div><ol class="steps">${steps}</ol>` : ''}
         ${r.notes ? `<div class="section-h"><h3>Notes</h3></div><p style="line-height:1.55;white-space:pre-wrap">${esc(r.notes)}</p>` : ''}`,
         (r.ingredients || []).length ? `<button class="btn primary wide" id="addSel">Add to grocery list</button>` : '',
-        `<div class="row"><button class="btn small ghost" id="planR">🗓️ Plan</button><button class="btn small ghost" id="editR">Edit</button></div>`);
+        `<div class="row"><button class="btn small ghost" id="planR">🗓️ Plan</button>${!Account || Account.isMine(r) ? '<button class="btn small ghost" id="editR">Edit</button>' : '<button class="btn small ghost" id="copyR">Save a copy</button>'}</div>`);
+      if ($('#shareR')) $('#shareR').addEventListener('change', (e) => { e.stopPropagation(); Account.setShared(r, e.target.checked); render(); });
+      if ($('#copyR')) $('#copyR').onclick = () => {
+        const { owner, familyId, updated, ...rest } = JSON.parse(JSON.stringify(r));
+        const copy = { ...rest, id: C.uid(), created: Date.now(), author: rest.author || Account.ownerName(r) };
+        saveRecipe(copy); closeSheet(); toast('Saved a copy to your recipes'); openRecipe(copy.id);
+      };
       const upd = () => { const n = $$('#sheetBody .ing-list .check:checked').length; const b = $('#addSel'); if (b) { b.textContent = `Add ${n} item${n === 1 ? '' : 's'} to grocery list`; b.disabled = !n; } };
       upd();
       $('#sheetBody').onchange = upd;
@@ -346,7 +364,7 @@ Rules: each ingredient is one line with its quantity and unit (e.g. "2 cups flou
         state.grocery = list; saveGrocery(); closeSheet();
         toast(`Added ${chosen.length} item${chosen.length === 1 ? '' : 's'} to your list${added < chosen.length ? ` (${chosen.length - added} combined)` : ''}`);
       };
-      $('#editR').onclick = () => openEditor(JSON.parse(JSON.stringify(r)), { isNew: false });
+      if ($('#editR')) $('#editR').onclick = () => openEditor(JSON.parse(JSON.stringify(r)), { isNew: false });
       $('#planR').onclick = () => openDayPicker(r);
     };
     render();
@@ -383,6 +401,7 @@ Rules: each ingredient is one line with its quantity and unit (e.g. "2 cups flou
       <div class="ed-field"><label>Steps <span class="muted">(one per line)</span></label><textarea class="input" id="edSteps" rows="6">${esc((draft.steps || []).join('\n'))}</textarea></div>
       <div class="ed-field"><label>Notes</label><textarea class="input" id="edNotes" rows="3">${esc(draft.notes || '')}</textarea></div>
       <div class="ed-field"><label>Source link</label><input class="input" id="edSrc" value="${esc(draft.sourceUrl || '')}" placeholder="https://"></div>
+      ${Account && Account.signedIn() && Account.family ? `<label class="toggle"><span><b>Share with ${esc(Account.family.name)}</b><small>Family members can see and cook it.</small></span><input type="checkbox" id="edShare" ${draft.familyId ? 'checked' : ''}><i></i></label>` : ''}
       ${!isNew ? '<button class="btn ghost wide" id="edDelete" style="color:#C0392B;margin-top:8px">Delete recipe</button>' : ''}`,
       `<button class="btn primary wide" id="edSave"></button>`);
 
@@ -443,6 +462,7 @@ Rules: each ingredient is one line with its quantity and unit (e.g. "2 cups flou
         sourceUrl: $('#edSrc').value.trim(),
         meals: $$('#edMeals .chip.on').map((b) => b.dataset.m),
         source: draft.source || 'manual', image: draft.image || '', author: draft.author || '', totalTime: draft.totalTime || null,
+        owner: draft.owner, familyId: $('#edShare') ? ($('#edShare').checked ? Account.family.id : null) : (draft.familyId || null),
       };
       saveRecipe(r);
       if (isNew && state.settings.autoAdd && forList.length) {
@@ -1116,6 +1136,52 @@ Rules: prefer the user's saved recipes when they fit and reference them by id in
   function maybeAutoCheck() { if (canUpdate && upd.auto && Date.now() - upd.lastCheck > 6 * 3600e3) checkForUpdates(false).then(renderUpdateSettings); }
   document.addEventListener('visibilitychange', () => { if (!document.hidden) maybeAutoCheck(); });
 
+  /* ================= Accounts, families, Plus ================= */
+  function renderAll() { renderRecipes(); renderGrocery(); renderPlan(); renderSettings(); renderChef(); }
+  function showAuthGate() {
+    const gate = !!(Account && Account.needsAuthScreen());
+    document.body.classList.toggle('auth-mode', gate);
+    if (gate) { $$('.view').forEach((v) => v.classList.toggle('active', v.id === 'view-auth')); Account.renderAuth(); closeSheet(); }
+    else if ($('#view-auth').classList.contains('active')) go('recipes');
+    const btn = $('#acctBtn');
+    if (Account && Account.enabled) {
+      btn.hidden = false;
+      const n = Account.signedIn() ? (Account.displayName() || Account.email || '?') : '';
+      btn.textContent = n ? n.charAt(0).toUpperCase() : '👤';
+      btn.classList.toggle('signed', !!n);
+      btn.title = n ? 'Account & family' : 'Sign in';
+    } else btn.hidden = true;
+  }
+  function initAccounts() {
+    if (!window.SauceAccount) return;
+    const acct = window.SauceAccount.create({
+      $, $$, esc, toast, loading, ask, openSheet, closeSheet, Platform, cap, state,
+      onAuthChange: (soft) => { showAuthGate(); if (!soft) renderAll(); else { renderRecipes(); } },
+      clearLocalData: () => { state.recipes = []; state.grocery = []; state.plan = {}; lsSet(); renderAll(); },
+      setSyncStatus: (t) => setSync(t),
+      applyRemote: (patch) => {
+        if (patch.recipes) state.recipes = patch.recipes;
+        if (patch.grocery) state.grocery = patch.grocery;
+        if (patch.plan) state.plan = patch.plan;
+        if (patch.settings) state.settings = { ...DEFAULT_SETTINGS, ...patch.settings };
+        lsSet(); renderAll();
+      },
+      saveRecipe, lsSet, renderAll, openExternal,
+      newId: () => C.uid(),
+      renameRecipe: (oldId, newId) => {
+        Object.values(state.plan).forEach((day) => Object.values(day).forEach((slot) => { if (slot && slot.id === oldId) slot.id = newId; }));
+        state.grocery.forEach((g) => { if (g.from) g.from = g.from.map((x) => (x === oldId ? newId : x)); });
+        lsSet();
+      },
+    });
+    if (!acct.enabled) return;
+    Account = acct;
+    $('#acctBtn').onclick = () => Account.openAccount();
+    showAuthGate();
+    Account.start().then(showAuthGate);
+  }
+
+
   /* ================= Settings ================= */
   function renderSettings() {
     $('#setAutoAdd').checked = state.settings.autoAdd; $('#setSkipStaples').checked = state.settings.skipStaples; $('#setUseAI').checked = state.settings.useAI;
@@ -1128,7 +1194,7 @@ Rules: prefer the user's saved recipes when they fit and reference them by id in
     if (!data || !Array.isArray(data.recipes)) return toast('That doesn’t look like a Saucebox backup');
     if (!(await ask(`Add ${data.recipes.length} recipes and ${(data.grocery || []).length} list items from the backup?`, 'Restore'))) return;
     const have = new Set(state.recipes.map((r) => r.id));
-    data.recipes.filter((r) => r && r.id && !have.has(r.id)).forEach(saveRecipe);
+    data.recipes.filter((r) => r && r.id && !have.has(r.id)).forEach((r) => { const { owner, familyId, ...rest } = r; saveRecipe(rest); });
     const gHave = new Set(state.grocery.map((g) => g.id));
     state.grocery = [...state.grocery, ...(data.grocery || []).filter((g) => g && !gHave.has(g.id))]; saveGrocery();
     if (data.plan && typeof data.plan === 'object') { for (const [k, v] of Object.entries(data.plan)) if (!state.plan[k]) state.plan[k] = v; savePlan(); }
@@ -1183,6 +1249,7 @@ Rules: prefer the user's saved recipes when they fit and reference them by id in
     : 'Web version — paste captions or screenshots. Install the app for one-tap link import and share-to-app.';
   renderRecipes(); renderGrocery(); renderSettings(); renderPlan();
   refreshAIUI(); renderUpdateSettings();
+  initAccounts();
   initCloud(); initAI(); checkShareIntent();
   setTimeout(maybeAutoCheck, 3000);
 })();
