@@ -169,7 +169,7 @@
       if (fresh) { // recipes made before signing in move into the account
         ctx.state.recipes.forEach((r) => { if (!r.owner) { r.owner = me(); markPending(r.id); } });
         // grocery list + meal plan on this device get merged with the account's on the next pull
-        sync.mergeUd = !!(ctx.state.grocery.length || Object.keys(ctx.state.plan || {}).length);
+        sync.mergeUd = !!(ctx.state.grocery.length || Object.keys(ctx.state.plan || {}).length || (ctx.state.pantry || []).length);
         sync.udSeen = 0;
         saveSync();
       }
@@ -279,7 +279,7 @@
       pulling = true;
       try {
         await flush();
-        const [rows, ud] = await Promise.all([fetchAllRecipes(), http('/rest/v1/user_data?select=grocery,plan,settings,updated_at').catch((e) => { if (e.offline) throw e; return []; })]);
+        const [rows, ud] = await Promise.all([fetchAllRecipes(), http('/rest/v1/user_data?select=grocery,plan,settings,pantry,updated_at').catch((e) => { if (e.offline) throw e; return []; })]);
         // recipes: server is the source of truth, except for local edits that haven't been sent yet
         const local = new Map(ctx.state.recipes.map((r) => [r.id, r]));
         const pend = new Set(sync.pending);
@@ -312,6 +312,9 @@
           const merged = { ...(st.plan || {}) };
           for (const [day, meals] of Object.entries(sp)) merged[day] = { ...(merged[day] || {}), ...meals };
           patch.plan = merged;
+          const sp2 = Array.isArray(row.pantry) ? row.pantry : [];
+          const pk = new Set(sp2.map((x) => x.key || x.name));
+          patch.pantry = [...sp2, ...(st.pantry || []).filter((x) => !pk.has(x.key || x.name))];
           if (row.settings && Object.keys(row.settings).length) patch.settings = row.settings;
           sync.udSeen = Date.parse(row.updated_at) || 0;
           sync.mergeUd = false; sync.udDirty = true;
@@ -320,6 +323,7 @@
           if (!sync.udDirty && t > sync.udSeen) {
             patch.grocery = Array.isArray(row.grocery) ? row.grocery : [];
             patch.plan = row.plan && typeof row.plan === 'object' ? row.plan : {};
+            patch.pantry = Array.isArray(row.pantry) ? row.pantry : [];
             if (row.settings && typeof row.settings === 'object' && Object.keys(row.settings).length) patch.settings = row.settings;
             sync.udSeen = t;
           }
@@ -338,7 +342,7 @@
       const st = ctx.state;
       sync.udDirty = false; saveSync();
       try {
-        const rows = await http('/rest/v1/user_data?on_conflict=user_id', { method: 'POST', body: [{ user_id: me(), grocery: st.grocery, plan: st.plan, settings: st.settings }], headers: { Prefer: 'resolution=merge-duplicates,return=representation' } });
+        const rows = await http('/rest/v1/user_data?on_conflict=user_id', { method: 'POST', body: [{ user_id: me(), grocery: st.grocery, plan: st.plan, settings: st.settings, pantry: st.pantry || [] }], headers: { Prefer: 'resolution=merge-duplicates,return=representation' } });
         const t = rows && rows[0] && Date.parse(rows[0].updated_at);
         if (t) sync.udSeen = Math.max(sync.udSeen, t);
       } catch (e) { sync.udDirty = true; if (e.offline) ctx.setSyncStatus('Offline – will sync later'); }
@@ -353,6 +357,19 @@
       if (!document.hidden && signedIn()) { pull(); Promise.all([loadProfile(), loadFamily()]).then(() => ctx.onAuthChange(true)).catch(() => {}); }
     });
     root.addEventListener('online', () => { if (signedIn()) pull(); });
+
+    /* ---------------- server functions (grocery stores) ---------------- */
+    async function callFunction(name, body) {
+      if (!/^[a-z-]+$/.test(name)) throw new Error('bad function');
+      if (session) await ensureFresh();
+      const h = { apikey: anonKey, 'Content-Type': 'application/json', Authorization: 'Bearer ' + (session ? session.access_token : anonKey) };
+      let res;
+      try { res = await Platform.request({ url: `${base}/functions/v1/${name}`, method: 'POST', headers: h, body: JSON.stringify(body || {}) }); }
+      catch (e) { throw Object.assign(new Error('offline'), { offline: true }); }
+      let data = null; try { data = JSON.parse(res.text || 'null'); } catch (e) {}
+      if (res.status >= 400) throw Object.assign(new Error((data && data.error) || 'HTTP ' + res.status), { status: res.status, code: data && data.error });
+      return data;
+    }
 
     /* ---------------- sharing ---------------- */
     function setShared(r, on) {
@@ -652,7 +669,7 @@
           await afterSignIn(false).catch(() => {});
         }
       },
-      renderAuth, openAccount, openPaywall, setShared, shareAll,
+      renderAuth, openAccount, openPaywall, setShared, shareAll, callFunction,
       recipeChanged, recipeDeleted, userDataChanged, pull, flush,
       friendly, _http: http, _sync: sync,
     };

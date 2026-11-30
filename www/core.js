@@ -162,7 +162,7 @@
     ['bakery', ['bread', 'bun', 'tortilla', 'pita', 'baguette', 'croissant', 'roll', 'naan', 'bagel', 'english muffin', 'sourdough', 'brioche', 'wrap', 'taco shell', 'pie crust', 'puff pastry']],
     ['produce', ['onion', 'garlic', 'tomato', 'lettuce', 'spinach', 'potato', 'carrot', 'celery', 'bell pepper', 'pepper', 'jalapeño', 'jalapeno', 'chili', 'chile', 'lemon', 'lime', 'orange', 'apple', 'banana', 'avocado', 'cilantro', 'parsley', 'basil', 'mint', 'dill', 'rosemary', 'sage', 'chive', 'ginger', 'scallion', 'green onion', 'spring onion', 'shallot', 'leek', 'mushroom', 'zucchini', 'squash', 'broccoli', 'cauliflower', 'cucumber', 'kale', 'cabbage', 'arugula', 'berry', 'berries', 'strawberr', 'blueberr', 'raspberr', 'grape', 'mango', 'pineapple', 'peach', 'pear', 'corn', 'pea', 'green bean', 'asparagus', 'eggplant', 'sweet potato', 'radish', 'beet', 'herb', 'lemongrass', 'bok choy', 'sprout', 'okra', 'plantain', 'fruit', 'veggie', 'vegetable', 'salad']],
   ];
-  const CAT_LABEL = { produce: 'Produce', meat: 'Meat & Seafood', dairy: 'Dairy & Eggs', bakery: 'Bakery', pantry: 'Pantry', spices: 'Spices & Seasonings', frozen: 'Frozen', other: 'Other' };
+  const CAT_LABEL = { produce: 'Produce', meat: 'Meat & Seafood', dairy: 'Dairy & Eggs', bakery: 'Bakery', pantry: 'Dry goods & sauces', spices: 'Spices & Seasonings', frozen: 'Frozen', other: 'Other' };
   const CAT_ORDER = ['produce', 'meat', 'dairy', 'bakery', 'pantry', 'spices', 'frozen', 'other'];
   const CAT_RES = CATS.map(([c, words]) => [c, words.map((w) => new RegExp(`\\b${w.replace(/[-]/g, '[- ]?')}(?:e?s)?\\b`, 'i'))]);
 
@@ -304,10 +304,11 @@
   }
 
   /* ---------- free-text (captions, pasted text) ---------- */
-  const ING_HDR = /^(?:ingredients?|you(?:'|’)?ll need|what you need|shopping list|for the [\w\s]+:?|ingredientes)\s*[:：-]?\s*/i;
+  const ING_HDR = /^(?:ingredients?|you(?:'|’)?ll need|you will need|you need|what you(?:'|’)?ll need|what you need|shopping list|for the [\w\s]+:?|ingredientes)\s*[:：-]?\s*/i;
   const STEP_HDR = /^(?:instructions?|directions?|method|steps?|how to make(?: it)?|preparation|prep|to make|procedure|instrucciones)\s*[:：-]?\s*/i;
   const STOP_HDR = /^(?:notes?|tips?|nutrition|macros|calories|follow|save this|recipe below|link in bio)\b/i;
 
+  const STEP_VERB = /^(?:\d+[.)]\s*)?(bake|cook|mix|stir|preheat|add|combine|whisk|pour|serve|place|season|blend|fold|simmer|boil|chop|toss|top|heat|fry|air[ -]?fry|grill|roast|marinate|let|transfer|garnish|enjoy|bring|reduce|cover|remove|spread|sprinkle|drizzle|layer)\b/i;
   function looksLikeIngredient(line) {
     const l = line.trim();
     if (!l || l.length > 120) return false;
@@ -359,7 +360,8 @@
       if (mode === 'stop') continue;
       if (!title && i === 0 && !looksLikeIngredient(plain) && plain.length < 90) { title = plain.replace(/[:!.]+$/, ''); continue; }
       if (mode === 'ing') {
-        if (looksLikeIngredient(plain) || plain.length < 50) ingredients.push(parseIngredient(plain));
+        if (STEP_VERB.test(plain) && !looksLikeIngredient(plain)) { mode = 'step'; steps.push(plain.replace(/^\d+[.)]\s*/, '')); }
+        else if (looksLikeIngredient(plain) || plain.length < 50) ingredients.push(parseIngredient(plain));
         else { mode = 'step'; steps.push(plain.replace(/^\d+[.)]\s*/, '')); }
       } else if (mode === 'step') {
         steps.push(plain.replace(/^(?:step\s*)?\d+[.):]\s*/i, ''));
@@ -399,6 +401,83 @@
     const m = String(url).match(/(?:youtu\.be\/|v=|shorts\/|embed\/|live\/)([\w-]{11})/);
     return m ? 'https://www.youtube.com/watch?v=' + m[1] : url;
   }
+
+  /* ---------- Facebook & Instagram ---------- */
+  function jsonUnescape(raw) {
+    try { return JSON.parse('"' + raw + '"'); } catch (e) { return String(raw).replace(/\\\//g, '/').replace(/\\u0025/g, '%').replace(/\\"/g, '"'); }
+  }
+  function grabJSONString(html, keys) {
+    for (const k of keys) {
+      const m = html.match(new RegExp(`"${k}":"((?:[^"\\\\]|\\\\.)+)"`));
+      if (m) return jsonUnescape(m[1]);
+    }
+    return '';
+  }
+  // Generic text Facebook/Instagram put in previews when they hide the real post
+  const BOILERPLATE = /^(log ?in|sign up|see posts, photos and more on facebook|facebook helps you connect|create an account or log in|welcome back|instagram photos and videos|.*\blog into facebook\b)/i;
+  const cleanCaption = (t) => { t = String(t || '').trim(); return !t || BOILERPLATE.test(t) ? '' : t; };
+  function looksLikeLoginWall(html) {
+    return /id="login_form"|name="login_source"|\/login\/\?next=|"loginRedirect"|You must log in to continue|Log in to Facebook|Log into Facebook/i.test(html);
+  }
+
+  /** The post text: the top-level "text" inside the first "message":{...} object that has one. */
+  function messageText(html) {
+    let from = 0;
+    for (let tries = 0; tries < 20; tries++) {
+      const start = html.indexOf('"message":{', from);
+      if (start < 0) return '';
+      let i = start + 10, depth = 0, inStr = false, esc = false;
+      for (; i < html.length && i < start + 200000; i++) {
+        const c = html[i];
+        if (inStr) { if (esc) esc = false; else if (c === '\\') esc = true; else if (c === '"') inStr = false; continue; }
+        if (c === '"') {
+          if (depth === 1 && html.startsWith('"text":"', i)) {
+            const m = html.slice(i + 8).match(/^((?:[^"\\]|\\.)*)"/);
+            if (m && m[1]) return jsonUnescape(m[1]);
+          }
+          inStr = true; continue;
+        }
+        if (c === '{') depth++; else if (c === '}') { depth--; if (!depth) break; }
+      }
+      from = start + 11;
+    }
+    return '';
+  }
+
+  /** Facebook reels/videos: caption + video file from a page (public reel page or the public embed). */
+  function facebookData(html) {
+    const out = { caption: '', video: '', title: '', image: '' };
+    if (!html) return out;
+    out.video = grabJSONString(html, ['browser_native_hd_url', 'browser_native_sd_url', 'playable_url_quality_hd', 'playable_url', 'hd_src_no_ratelimit', 'hd_src', 'sd_src_no_ratelimit', 'sd_src'])
+      || getMeta(html, 'og:video:secure_url') || getMeta(html, 'og:video:url') || getMeta(html, 'og:video');
+    out.caption = cleanCaption(getMeta(html, 'og:description'))
+      || cleanCaption(messageText(html))
+      || cleanCaption(grabJSONString(html, ['accessibility_caption']).replace(/^May be an image of.*$/i, ''));
+    // the embed page shows the post text in the markup
+    if (!out.caption) {
+      const userText = html.match(/<div[^>]+data-testid="post_message"[^>]*>([\s\S]*?)<\/div>/i) || html.match(/<div class="[^"]*userContent[^"]*"[^>]*>([\s\S]*?)<\/div>/i);
+      if (userText) out.caption = cleanCaption(decodeEntities(userText[1].replace(/<br\s*\/?>/gi, '\n').replace(/<\/p>\s*<p[^>]*>/gi, '\n').replace(/<[^>]+>/g, ' ')).replace(/[ \t]+/g, ' ').trim());
+    }
+    const t = getTitle(html);
+    out.title = /^(facebook|log in|watch)\b/i.test(t) ? '' : t.replace(/\s*\|\s*Facebook.*$/i, '');
+    out.image = getMeta(html, 'og:image');
+    return out;
+  }
+
+  /** Instagram public embed page (instagram.com/p/<code>/embed/captioned/). */
+  function instagramEmbedData(html) {
+    const out = { caption: '', video: '', image: '' };
+    if (!html) return out;
+    const cap = html.match(/<div class="Caption"[^>]*>([\s\S]*?)<div class="CaptionComments/i) || html.match(/<div class="Caption"[^>]*>([\s\S]*?)<\/div>/i);
+    if (cap) {
+      out.caption = cleanCaption(decodeEntities(cap[1].replace(/<a[^>]*class="CaptionUsername"[^>]*>[\s\S]*?<\/a>/i, '').replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, '')).trim());
+    }
+    if (!out.caption) out.caption = cleanCaption(grabJSONString(html, ['caption']));
+    out.video = grabJSONString(html, ['video_url']);
+    out.image = getMeta(html, 'og:image');
+    return out;
+  }
+  const instagramCode = (url) => (String(url).match(/instagram\.com\/(?:[\w.]+\/)?(?:p|reel|reels|tv)\/([\w-]+)/i) || [])[1] || '';
 
   /** TikTok embeds the post (caption + video address) as JSON in the page. */
   function tiktokData(html) {
@@ -440,11 +519,56 @@
     let html = '';
     let video = null;
     if (source === 'youtube') video = { youtube: canonicalYouTube(url) };
-    if (!caption || source === 'web' || source === 'pinterest') {
+    if ((!caption || source === 'web' || source === 'pinterest') && source !== 'facebook' && source !== 'instagram') {
       html = await fetchText(url);
     } else if (source === 'tiktok') {
       // caption came from oEmbed; the page is still worth a try for the video file
       try { html = await fetchText(url); } catch (e) { html = ''; }
+    }
+    let reason = '';
+    if (source === 'facebook') {
+      // 1) the reel/post page itself  2) Facebook's public embed (made for showing posts on other sites)
+      let fb = { caption: '', video: '', title: '', image: '' };
+      let wall = false;
+      try { html = await fetchText(url); fb = facebookData(html); wall = looksLikeLoginWall(html); } catch (e) { html = ''; }
+      if (!fb.caption || !fb.video) {
+        // share links redirect signed-out visitors to the login page, which carries the real address in ?next=
+        const nextMatch = html.match(/[?&](?:amp;)?next=(https?(?:%3A|:)[^"&\s]+)/i);
+        let nextUrl = '';
+        if (nextMatch) { try { nextUrl = decodeURIComponent(nextMatch[1]); } catch (e) {} }
+        if (!/facebook\.com\/(reel|watch|[^/]+\/videos|video)/i.test(nextUrl)) nextUrl = '';
+        const canon = getMeta(html, 'og:url') || ((html.match(/<link rel="canonical" href="([^"]+)"/) || [])[1]) || nextUrl || url;
+        try {
+          const embedHtml = await fetchText('https://www.facebook.com/plugins/video.php?show_text=true&width=500&href=' + encodeURIComponent(decodeEntities(canon)));
+          const e = facebookData(embedHtml);
+          fb = { caption: fb.caption || e.caption, video: fb.video || e.video, title: fb.title || e.title, image: fb.image || e.image };
+          if (!e.caption && !e.video && !wall) wall = looksLikeLoginWall(embedHtml);
+        } catch (e) { /* embed blocked */ }
+      }
+      caption = fb.caption; title = fb.title; image = fb.image;
+      if (fb.video) video = { url: fb.video, referer: 'https://www.facebook.com/' };
+      if (!caption && !video) reason = wall ? 'facebook_login' : 'facebook_empty';
+      html = ''; // handled; skip the generic page parsing below
+    }
+    if (source === 'instagram') {
+      const code = instagramCode(url);
+      if (code) {
+        try {
+          const ig = instagramEmbedData(await fetchText(`https://www.instagram.com/p/${code}/embed/captioned/`));
+          if (ig.caption) caption = ig.caption;
+          if (ig.video) video = { url: ig.video, referer: 'https://www.instagram.com/' };
+          if (ig.image) image = image || ig.image;
+        } catch (e) { /* fall back to the post page */ }
+      }
+      if (!caption || !video) {
+        try { html = await fetchText(url); } catch (e) { html = ''; }
+        if (!caption) caption = cleanCaption(getMeta(html, 'og:description'));
+        if (!caption && !video && looksLikeLoginWall(html)) reason = 'instagram_login';
+        if (!image) image = getMeta(html, 'og:image');
+        if (!title) title = getTitle(html);
+      }
+      if (!video && html) { const v = getMeta(html, 'og:video:secure_url') || getMeta(html, 'og:video'); if (v) video = { url: v, referer: url }; }
+      html = '';
     }
     if (html && source === 'tiktok') {
       const t = tiktokData(html);
@@ -496,8 +620,8 @@
       title: (['tiktok', 'instagram', 'facebook', 'x'].includes(source) && parsed.title && parsed.title !== 'Imported recipe') ? parsed.title : (title || parsed.title),
       image, servings: null, ingredients: parsed.ingredients, steps: parsed.steps, notes: '', sourceUrl: url, source, author,
     };
-    recipe.title = String(recipe.title).replace(/\s*\|\s*(TikTok|Instagram|YouTube|Facebook|Pinterest).*$/i, '').replace(/ on (TikTok|Instagram)$/i, '').slice(0, 120);
-    return { recipe, caption, video, needsHelp: recipe.ingredients.length === 0 };
+    recipe.title = String(recipe.title).replace(/\s*\|\s*(TikTok|Instagram|YouTube|Facebook|Pinterest).*$/i, '').replace(/^(Reel|Video) by /i, '').replace(/ on (TikTok|Instagram)$/i, '').slice(0, 120);
+    return { recipe, caption, video, reason, needsHelp: recipe.ingredients.length === 0 };
   }
 
   /* ---------- grocery merge ---------- */
@@ -523,6 +647,6 @@
 
   function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
 
-  const Core = { tiktokData, canonicalYouTube, parseIngredient, formatQty, ingredientText, categorize, groceryKey, extractJsonLdRecipes, recipeFromLd, parseRecipeText, detectSource, extractUrl, importFromUrl, mergeIntoGrocery, getMeta, getTitle, uid, CAT_LABEL, CAT_ORDER, SOURCE_LABEL, looksLikeIngredient };
+  const Core = { facebookData, instagramEmbedData, instagramCode, looksLikeLoginWall, tiktokData, canonicalYouTube, parseIngredient, formatQty, ingredientText, categorize, groceryKey, extractJsonLdRecipes, recipeFromLd, parseRecipeText, detectSource, extractUrl, importFromUrl, mergeIntoGrocery, getMeta, getTitle, uid, CAT_LABEL, CAT_ORDER, SOURCE_LABEL, looksLikeIngredient };
   if (typeof module !== 'undefined' && module.exports) module.exports = Core; else root.Core = Core;
 })(typeof window !== 'undefined' ? window : globalThis);

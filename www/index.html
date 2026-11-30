@@ -5,6 +5,17 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#F6F1E9">
 <title>Saucebox</title>
+<script>
+  /* Apply the saved look before anything draws (no flash of the wrong theme) */
+  (function () {
+    try {
+      var l = JSON.parse(localStorage.getItem('saucebox.look') || '{}');
+      var dark = l.mode === 'dark' || (l.mode !== 'light' && window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches);
+      document.documentElement.setAttribute('data-mode', dark ? 'dark' : 'light');
+      if (l.size) document.documentElement.setAttribute('data-size', l.size);
+    } catch (e) { document.documentElement.setAttribute('data-mode', 'light'); }
+  })();
+</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700&family=DM+Sans:wght@400;500;700&display=swap">
 <link rel="stylesheet" href="styles.css">
@@ -13,7 +24,7 @@
 <div id="app">
   <header class="topbar">
     <div class="brand"><span class="logo" aria-hidden="true">🥣</span><span>Saucebox</span></div>
-    <div class="row"><div id="syncBadge" class="sync" hidden></div><button class="icon-btn" data-go="settings" aria-label="Settings">⚙️</button><button class="icon-btn avatar-btn" id="acctBtn" aria-label="Account" hidden>👤</button></div>
+    <div id="syncBadge" class="sync" hidden></div>
   </header>
   <div id="updateBar" class="update-bar" hidden></div>
 
@@ -24,50 +35,54 @@
     <!-- RECIPES -->
     <section id="view-recipes" class="view active">
       <div class="page-head">
-        <h1>Recipes</h1>
+        <div class="row between"><h1>Recipes</h1><button class="btn small chef-btn" data-go="chef">👩‍🍳 Ask Chef</button></div>
         <input id="search" class="search" type="search" placeholder="Search recipes or ingredients">
         <div id="filterChips" class="chips"></div>
       </div>
+      <button class="chef-promo" id="chefPromo" data-go="chef" hidden>
+        <span class="cp-ico">👩‍🍳</span>
+        <span class="grow"><b>Not sure what to cook?</b><small id="chefPromoSub">Chef can find recipes, use up your pantry or plan your week.</small></span>
+        <span class="cp-go">›</span>
+      </button>
       <div id="recipeGrid" class="grid"></div>
+      <div id="recipesNone" class="empty slim" hidden><p>No recipes match. <button class="link" id="clearFilters">Show all</button></p></div>
       <div id="recipesEmpty" class="empty" hidden>
         <div class="empty-art">🍳</div>
         <h2>No recipes yet</h2>
-        <p>Grab a recipe from TikTok, Instagram, YouTube, Pinterest or any food blog. The ingredients go straight onto your grocery list.</p>
+        <p>Grab a recipe from TikTok, Instagram, YouTube, Facebook, Pinterest or any food blog. The ingredients go straight onto your grocery list.</p>
         <button class="btn primary" data-go="import">Import your first recipe</button>
+        <button class="btn ghost" data-go="chef" style="margin-top:8px">👩‍🍳 Or ask Chef for ideas</button>
       </div>
     </section>
 
     <!-- PLAN -->
     <section id="view-plan" class="view">
       <div class="page-head">
-        <h1>Meal plan</h1>
+        <div class="row between"><h1>Meal plan</h1>
+          <div class="seg seg-sm" id="planViewSeg"><button data-pv="day">Day</button><button data-pv="week">Week</button><button data-pv="month">Month</button></div>
+        </div>
         <div class="weeknav">
-          <button class="icon-btn" id="weekPrev" aria-label="Previous week">‹</button>
-          <div class="weeklabel"><b id="weekLabel"></b><small id="weekSub"></small></div>
-          <button class="icon-btn" id="weekNext" aria-label="Next week">›</button>
+          <button class="icon-btn" id="weekPrev" aria-label="Previous">‹</button>
+          <button class="weeklabel" id="weekToday" title="Jump to today"><b id="weekLabel"></b><small id="weekSub"></small></button>
+          <button class="icon-btn" id="weekNext" aria-label="Next">›</button>
         </div>
         <div class="plan-actions">
-          <button class="btn primary" id="randomizeBtn">🎲 Randomize week</button>
-          <button class="btn" id="planToListBtn">🛒 Add week to list</button>
+          <button class="btn primary" id="randomizeBtn">🎲 Randomize</button>
+          <button class="btn" id="planToListBtn">🛒 Add to list</button>
         </div>
-        <div class="row between">
-          <div id="mealChips" class="chips tight"></div>
-          <button class="link danger" id="clearWeekBtn">Clear week</button>
-        </div>
+        <div id="mealChips" class="chips tight"></div>
       </div>
       <div id="planDays"></div>
+      <div class="plan-foot"><button class="btn ghost wide danger-text" id="clearWeekBtn">Clear this week</button></div>
     </section>
 
     <!-- IMPORT -->
     <section id="view-import" class="view">
-      <div class="page-head"><h1>Import</h1></div>
+      <div class="page-head"><h1>Add a recipe</h1></div>
       <div class="card import-card">
         <label class="lbl" for="urlInput">Paste a link</label>
-        <div class="row">
-          <input id="urlInput" class="input" type="url" inputmode="url" placeholder="https://www.tiktok.com/@chef/video/…">
-          <button id="pasteBtn" class="btn ghost small" type="button">Paste</button>
-        </div>
-        <div class="sources"><span>TikTok</span><span>Instagram</span><span>YouTube</span><span>Pinterest</span><span>Facebook</span><span>Recipe sites</span></div>
+        <input id="urlInput" class="input" type="url" inputmode="url" placeholder="https://www.tiktok.com/@chef/video/…">
+        <div class="sources"><span>TikTok</span><span>Instagram</span><span>YouTube</span><span>Facebook</span><span>Pinterest</span><span>Recipe sites</span></div>
         <button id="importUrlBtn" class="btn primary wide">Import from link</button>
         <p id="urlNote" class="hint" hidden></p>
       </div>
@@ -76,13 +91,13 @@
 
       <div class="card import-card">
         <label class="lbl" for="textInput">Paste a caption or recipe text</label>
-        <textarea id="textInput" class="input" rows="6" placeholder="Copy the caption from the post (or any recipe) and paste it here…"></textarea>
+        <textarea id="textInput" class="input" rows="5" placeholder="Copy the caption from the post (or any recipe) and paste it here…"></textarea>
         <button id="importTextBtn" class="btn wide">Pull out ingredients</button>
       </div>
 
       <div id="photoCard" class="card import-card" hidden>
         <label class="lbl">Video or screenshots</label>
-        <p class="hint" id="mediaHint">Save the TikTok/Reel to your phone, or screenshot a recipe, cookbook page or handwritten card. AI watches or reads it for you.</p>
+        <p class="hint" id="mediaHint"></p>
         <label class="drop" id="dropZone">
           <input id="photoInput" type="file" accept="image/*,video/*" multiple hidden>
           <span>🎬 Choose a video or 📸 images</span>
@@ -91,12 +106,13 @@
         <button id="importPhotoBtn" class="btn wide" disabled>Get the recipe</button>
       </div>
 
-      <button class="btn ghost wide" id="manualBtn">Type a recipe in yourself</button>
+      <button class="btn ghost wide" id="manualBtn">✍️ Type a recipe in yourself</button>
     </section>
 
-    <!-- CHEF -->
+    <!-- CHEF (opened from Recipes) -->
     <section id="view-chef" class="view">
       <div class="page-head chef-head">
+        <button class="link back-link" data-go="recipes">‹ Recipes</button>
         <div class="row between"><h1>Chef</h1><button class="link" id="chefClear">New chat</button></div>
         <p class="hint" id="chefSub"></p>
       </div>
@@ -104,105 +120,195 @@
       <div id="chefSetup" class="empty" hidden>
         <div class="empty-art">👩‍🍳</div>
         <h2>Meet Chef</h2>
-        <p>Ask for dinner ideas, recipes built around what you have, or a full week of meals. It uses free AI models. Add a free key once in Settings.</p>
-        <button class="btn primary" data-go="settings">Set up free AI</button>
+        <p>Ask for dinner ideas, recipes built around what’s in your pantry, or a full week of meals. It uses free AI models; add a free key once in Settings.</p>
+        <button class="btn primary" id="chefSetupBtn">Set up free AI</button>
       </div>
       <form id="chefForm" class="chat-input">
-        <textarea id="chefInput" class="input" rows="1" placeholder="Ask Chef… e.g. plan 5 cheap dinners"></textarea>
+        <textarea id="chefInput" class="input" rows="1" placeholder="Ask Chef… e.g. a quick dinner with chicken"></textarea>
         <button class="btn primary" id="chefSend" type="submit" aria-label="Send">➤</button>
       </form>
     </section>
 
-    <!-- GROCERY -->
+    <!-- LISTS: shopping + pantry -->
     <section id="view-grocery" class="view">
       <div class="page-head">
-        <h1>Grocery list</h1>
+        <h1>Lists</h1>
+        <div class="seg" id="listSeg"><button data-ls="shop" class="on">🛒 Shopping <em id="segShopCount"></em></button><button data-ls="pantry">🥫 Pantry <em id="segPantryCount"></em></button></div>
+      </div>
+      <div id="paneShop">
         <form id="addItemForm" class="row">
           <input id="addItemInput" class="input" placeholder="Add an item, e.g. 2 lb chicken thighs" autocomplete="off">
           <button class="btn primary small" type="submit">Add</button>
         </form>
         <div class="list-actions">
-          <span id="groceryCount" class="muted"></span>
-          <div>
-            <button class="link" id="copyListBtn">Copy list</button>
-            <button class="link" id="clearCheckedBtn">Clear checked</button>
-            <button class="link danger" id="clearAllBtn">Clear all</button>
-          </div>
+          <div class="row between"><span id="groceryCount" class="muted"></span><button class="btn small primary" id="shopOnlineBtn">🛍️ Shop online</button></div>
+          <div class="row list-links"><button class="link" id="copyListBtn">Copy list</button><button class="link" id="clearCheckedBtn">Clear checked</button><button class="link danger" id="clearAllBtn">Clear all</button></div>
+        </div>
+        <div id="groceryList"></div>
+        <div id="groceryEmpty" class="empty" hidden>
+          <div class="empty-art">🛒</div>
+          <h2>Your list is empty</h2>
+          <p>Add a recipe and its ingredients land here, sorted by aisle. Things already in your pantry are skipped.</p>
         </div>
       </div>
-      <div id="groceryList"></div>
-      <div id="groceryEmpty" class="empty" hidden>
-        <div class="empty-art">🛒</div>
-        <h2>Your list is empty</h2>
-        <p>Import a recipe and its ingredients land here, sorted by aisle. Duplicates get combined.</p>
+      <div id="panePantry" hidden>
+        <form id="addPantryForm" class="row">
+          <input id="addPantryInput" class="input" placeholder="What do you have? e.g. olive oil, rice" autocomplete="off">
+          <button class="btn primary small" type="submit">Add</button>
+        </form>
+        <p class="hint pantry-hint">Recipes skip what’s here when they add to your shopping list. Checked-off groceries land here when you clear them.</p>
+        <div id="pantryList"></div>
+        <div id="pantryEmpty" class="empty" hidden>
+          <div class="empty-art">🥫</div>
+          <h2>Your pantry is empty</h2>
+          <p>Add the things you keep at home (spices, oils, rice, canned goods) so Saucebox doesn’t put them on your list.</p>
+          <button class="btn" id="pantryStartersBtn">Add common staples</button>
+        </div>
       </div>
     </section>
 
     <!-- SETTINGS -->
     <section id="view-settings" class="view">
-      <div class="page-head"><h1>Settings</h1></div>
-      <div class="card">
-        <label class="toggle"><span><b>Auto-add ingredients</b><small>When you save an imported recipe, its ingredients go straight to the grocery list.</small></span><input type="checkbox" id="setAutoAdd"><i></i></label>
-        <label class="toggle"><span><b>Skip staples</b><small>Leave salt, pepper, water and cooking spray off the list.</small></span><input type="checkbox" id="setSkipStaples"><i></i></label>
-        <label class="toggle" id="aiToggleRow"><span><b>Use AI to read captions</b><small>Cleaner results from messy social captions. Falls back to the built-in parser.</small></span><input type="checkbox" id="setUseAI"><i></i></label>
-      </div>
-      <div class="card" id="aiCard">
-        <h3>AI</h3>
-        <p class="hint" id="aiStatus"></p>
-        <div id="aiConfig">
-          <label class="lbl" for="aiProvider">Provider</label>
-          <select id="aiProvider" class="input">
-            <option value="auto">Automatic</option>
-            <option value="gemini">Google Gemini (free key, watches videos)</option>
-            <option value="openrouter">OpenRouter free models</option>
-            <option value="ollama">Ollama (on this computer)</option>
-            <option value="custom">Other OpenAI-compatible (Groq, LM Studio…)</option>
-          </select>
-          <div class="aip" data-p="gemini auto">
-            <p class="hint">Recommended. Free key from Google AI Studio; it can watch TikToks, Reels and YouTube videos. <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Get a free key ↗</a></p>
-            <input id="aiGeminiKey" class="input" type="password" placeholder="Gemini API key" autocomplete="off">
-            <input id="aiGeminiModel" class="input" placeholder="Model (leave blank for the newest Flash)">
-          </div>
-          <div class="aip" data-p="openrouter auto">
-            <p class="hint">Free key; <code>openrouter/free</code> picks a free model for each request. Reads captions and screenshots; watches videos frame by frame. <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">Get a free key ↗</a></p>
-            <input id="aiOpenrouterKey" class="input" type="password" placeholder="OpenRouter API key" autocomplete="off">
-            <input id="aiOpenrouterModel" class="input" placeholder="openrouter/free">
-          </div>
-          <div class="aip" data-p="ollama">
-            <p class="hint">Runs models on your own PC for free (desktop app). Install Ollama, then run <code>ollama pull llama3.2</code>.</p>
-            <input id="aiOllamaUrl" class="input" placeholder="http://localhost:11434">
-            <input id="aiOllamaModel" class="input" placeholder="llama3.2">
-          </div>
-          <div class="aip" data-p="custom">
-            <p class="hint">Any OpenAI-compatible API, e.g. Groq (<code>https://api.groq.com/openai/v1</code>).</p>
-            <input id="aiCustomUrl" class="input" placeholder="Base URL">
-            <input id="aiCustomKey" class="input" type="password" placeholder="API key" autocomplete="off">
-            <input id="aiCustomModel" class="input" placeholder="Model name">
-          </div>
-          <button class="btn small primary" id="aiSave">Save &amp; test</button>
-          <p class="hint">Keys stay on this device and are never synced.</p>
+      <div id="settingsHome">
+        <div class="page-head"><h1>Settings</h1></div>
+        <div id="acctCard"></div>
+        <div class="card settings-list" id="settingsList">
+          <button class="srow" data-page="appearance"><span class="s-ico">🎨</span><span class="grow"><b>Appearance</b><small id="sumAppearance"></small></span><span class="chev">›</span></button>
+          <button class="srow" data-page="importing"><span class="s-ico">📥</span><span class="grow"><b>Importing recipes</b><small id="sumImporting"></small></span><span class="chev">›</span></button>
+          <button class="srow" data-page="stores"><span class="s-ico">🛍️</span><span class="grow"><b>Grocery stores</b><small id="sumStores"></small></span><span class="chev">›</span></button>
+          <button class="srow" data-page="pantry"><span class="s-ico">🥫</span><span class="grow"><b>Pantry</b><small id="sumPantry"></small></span><span class="chev">›</span></button>
+          <button class="srow" data-page="ai"><span class="s-ico">✨</span><span class="grow"><b>AI &amp; Chef</b><small id="sumAI"></small></span><span class="chev">›</span></button>
+          <button class="srow" data-page="updates" id="rowUpdates" hidden><span class="s-ico">⬆️</span><span class="grow"><b>Updates</b><small id="sumUpdates"></small></span><span class="chev">›</span></button>
+          <button class="srow" data-page="data"><span class="s-ico">💾</span><span class="grow"><b>Backup &amp; data</b><small>Copy or restore everything</small></span><span class="chev">›</span></button>
+          <button class="srow" data-page="about"><span class="s-ico">ℹ️</span><span class="grow"><b>About</b><small id="sumAbout"></small></span><span class="chev">›</span></button>
         </div>
-        <label class="toggle"><span><b>Watch videos</b><small>When a post’s caption has no recipe, AI watches the video for it.</small></span><input type="checkbox" id="setWatch"><i></i></label>
       </div>
-      <div class="card" id="updCard" hidden>
-        <h3>Updates</h3>
-        <p class="hint" id="updInfo"></p>
-        <label class="toggle"><span><b>Check automatically</b><small>Looks for new releases on GitHub when the app opens.</small></span><input type="checkbox" id="setAutoUpdate"><i></i></label>
-        <button class="btn small" id="checkUpdBtn">Check for updates</button>
-      </div>
-      <div class="card">
-        <h3>Backup</h3>
-        <p class="hint">Copy everything as text, or paste a backup to restore it (e.g. move between this web version and the installed app).</p>
-        <div class="row wrap">
-          <button class="btn small" id="copyBackupBtn">Copy backup</button>
-          <button class="btn small ghost" id="restoreBtn">Restore from backup</button>
+
+      <div class="spage" data-spage="appearance" hidden>
+        <button class="link back-link" data-back>‹ Settings</button><h1>Appearance</h1>
+        <div class="card">
+          <h3>Mode</h3>
+          <div class="seg" id="modeSeg"><button data-mode="system">Automatic</button><button data-mode="light">Light</button><button data-mode="dark">Dark</button></div>
+          <h3 style="margin-top:18px">Color</h3>
+          <div class="swatches" id="themeSwatches"></div>
+          <label class="custom-color"><span>Custom color</span><input type="color" id="customColor"></label>
+          <h3 style="margin-top:18px">Text size</h3>
+          <div class="seg" id="sizeSeg"><button data-size="s">Small</button><button data-size="m">Default</button><button data-size="l">Large</button><button data-size="xl">Larger</button></div>
         </div>
-        <textarea id="restoreInput" class="input" rows="4" placeholder="Paste backup here" hidden></textarea>
-        <button class="btn small primary" id="restoreGo" hidden>Restore</button>
+        <div class="card preview-card"><p><b>Preview</b></p><p class="hint">Links look like <a href="#" onclick="return false">this link</a>, buttons like:</p><div class="row"><button class="btn primary small" type="button">Primary</button><button class="btn small" type="button">Secondary</button><span class="chip on">Chip</span></div></div>
       </div>
-      <div class="card about">
-        <p><b>Saucebox</b> <span id="versionTxt"></span></p>
-        <p class="hint" id="platformTxt"></p>
+
+      <div class="spage" data-spage="importing" hidden>
+        <button class="link back-link" data-back>‹ Settings</button><h1>Importing recipes</h1>
+        <div class="card">
+          <label class="toggle"><span><b>Add ingredients to my list</b><small>When you save a new recipe, its ingredients go on the shopping list (you can change this each time).</small></span><input type="checkbox" id="setAutoAdd"><i></i></label>
+          <label class="toggle"><span><b>Skip salt, pepper &amp; water</b><small>Leave basic staples off the shopping list.</small></span><input type="checkbox" id="setSkipStaples"><i></i></label>
+          <label class="toggle" id="aiToggleRow"><span><b>Use AI to read captions</b><small>Cleaner results from messy social captions. Falls back to the built-in reader.</small></span><input type="checkbox" id="setUseAI"><i></i></label>
+          <label class="toggle"><span><b>Watch videos</b><small>When a post’s caption has no recipe, AI watches the video for it.</small></span><input type="checkbox" id="setWatch"><i></i></label>
+          <label class="toggle"><span><b>Save photos</b><small>Keep the recipe’s picture on this device so it never disappears.</small></span><input type="checkbox" id="setSavePhotos"><i></i></label>
+        </div>
+      </div>
+
+      <div class="spage" data-spage="stores" hidden>
+        <button class="link back-link" data-back>‹ Settings</button><h1>Grocery stores</h1>
+        <div class="card">
+          <h3>My store</h3>
+          <p class="hint">Used by “Shop online” on your shopping list.</p>
+          <div class="store-grid" id="storeGrid"></div>
+        </div>
+        <div class="card" id="krogerCard" hidden>
+          <h3>Kroger account</h3>
+          <p class="hint" id="krogerStatus"></p>
+          <div class="row wrap" id="krogerActions"></div>
+        </div>
+        <div class="card">
+          <h3>Add another store</h3>
+          <p class="hint">Any store with a search page works. Search for “milk” on their website, copy the address, and replace <b>milk</b> with <b>%s</b>.</p>
+          <input class="input" id="csName" placeholder="Store name, e.g. Publix">
+          <input class="input" id="csUrl" placeholder="https://www.example.com/search?q=%s" style="margin-top:8px">
+          <button class="btn small" id="csAdd" style="margin-top:8px">Add store</button>
+          <div id="customStores"></div>
+        </div>
+      </div>
+
+      <div class="spage" data-spage="pantry" hidden>
+        <button class="link back-link" data-back>‹ Settings</button><h1>Pantry</h1>
+        <div class="card">
+          <label class="toggle"><span><b>Skip what I already have</b><small>Pantry items are unticked when a recipe adds to your shopping list.</small></span><input type="checkbox" id="setPantrySkip"><i></i></label>
+          <label class="toggle"><span><b>Restock the pantry</b><small>When you clear checked-off groceries, they move into your pantry.</small></span><input type="checkbox" id="setPantryFromList"><i></i></label>
+          <button class="btn small" data-go="grocery" id="openPantryBtn">Open my pantry</button>
+        </div>
+      </div>
+
+      <div class="spage" data-spage="ai" hidden>
+        <button class="link back-link" data-back>‹ Settings</button><h1>AI &amp; Chef</h1>
+        <div class="card" id="aiCard">
+          <p class="hint" id="aiStatus"></p>
+          <div id="aiConfig">
+            <label class="lbl" for="aiProvider">Provider</label>
+            <select id="aiProvider" class="input">
+              <option value="auto">Automatic</option>
+              <option value="gemini">Google Gemini (free key, watches videos)</option>
+              <option value="openrouter">OpenRouter free models</option>
+              <option value="ollama">Ollama (on this computer)</option>
+              <option value="custom">Other OpenAI-compatible (Groq, LM Studio…)</option>
+            </select>
+            <div class="aip" data-p="gemini auto">
+              <p class="hint">Recommended. Free key from Google AI Studio; it can watch TikToks, Reels and YouTube videos. <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Get a free key ↗</a></p>
+              <input id="aiGeminiKey" class="input" type="password" placeholder="Gemini API key" autocomplete="off">
+              <input id="aiGeminiModel" class="input" placeholder="Model (leave blank for the newest Flash)">
+            </div>
+            <div class="aip" data-p="openrouter auto">
+              <p class="hint">Free key; <code>openrouter/free</code> picks a free model for each request. Reads captions and screenshots; watches videos frame by frame. <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">Get a free key ↗</a></p>
+              <input id="aiOpenrouterKey" class="input" type="password" placeholder="OpenRouter API key" autocomplete="off">
+              <input id="aiOpenrouterModel" class="input" placeholder="openrouter/free">
+            </div>
+            <div class="aip" data-p="ollama">
+              <p class="hint">Runs models on your own PC for free (desktop app). Install Ollama, then run <code>ollama pull llama3.2</code>.</p>
+              <input id="aiOllamaUrl" class="input" placeholder="http://localhost:11434">
+              <input id="aiOllamaModel" class="input" placeholder="llama3.2">
+            </div>
+            <div class="aip" data-p="custom">
+              <p class="hint">Any OpenAI-compatible API, e.g. Groq (<code>https://api.groq.com/openai/v1</code>).</p>
+              <input id="aiCustomUrl" class="input" placeholder="Base URL">
+              <input id="aiCustomKey" class="input" type="password" placeholder="API key" autocomplete="off">
+              <input id="aiCustomModel" class="input" placeholder="Model name">
+            </div>
+            <button class="btn small primary" id="aiSave">Save &amp; test</button>
+            <p class="hint">Keys stay on this device and are never synced.</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="spage" data-spage="updates" hidden>
+        <button class="link back-link" data-back>‹ Settings</button><h1>Updates</h1>
+        <div class="card" id="updCard">
+          <p class="hint" id="updInfo"></p>
+          <label class="toggle"><span><b>Check automatically</b><small>Looks for new versions when the app opens.</small></span><input type="checkbox" id="setAutoUpdate"><i></i></label>
+          <button class="btn small" id="checkUpdBtn">Check for updates</button>
+        </div>
+      </div>
+
+      <div class="spage" data-spage="data" hidden>
+        <button class="link back-link" data-back>‹ Settings</button><h1>Backup &amp; data</h1>
+        <div class="card">
+          <p class="hint">Copy everything as text, or paste a backup to restore it (for example to move between devices without an account).</p>
+          <div class="row wrap">
+            <button class="btn small" id="copyBackupBtn">Copy backup</button>
+            <button class="btn small ghost" id="restoreBtn">Restore from backup</button>
+          </div>
+          <textarea id="restoreInput" class="input" rows="4" placeholder="Paste backup here" hidden style="margin-top:8px"></textarea>
+          <button class="btn small primary" id="restoreGo" hidden style="margin-top:8px">Restore</button>
+        </div>
+      </div>
+
+      <div class="spage" data-spage="about" hidden>
+        <button class="link back-link" data-back>‹ Settings</button><h1>About</h1>
+        <div class="card about">
+          <p><b>Saucebox</b> <span id="versionTxt"></span></p>
+          <p class="hint" id="platformTxt"></p>
+          <p class="hint">Made with 🧡. Recipes belong to their creators; Saucebox links back to every source.</p>
+        </div>
       </div>
     </section>
   </main>
@@ -210,9 +316,9 @@
   <nav class="tabbar">
     <button data-go="recipes" class="tab active"><span>📖</span>Recipes</button>
     <button data-go="plan" class="tab"><span>🗓️</span>Plan</button>
-    <button data-go="import" class="tab import-tab"><span class="plus">＋</span>Import</button>
-    <button data-go="chef" class="tab"><span>👩‍🍳</span>Chef</button>
-    <button data-go="grocery" class="tab"><span>🛒</span>List<em id="tabCount" hidden></em></button>
+    <button data-go="import" class="tab import-tab"><span class="plus">＋</span>Add</button>
+    <button data-go="grocery" class="tab"><span>🛒</span>Lists<em id="tabCount" hidden></em></button>
+    <button data-go="settings" class="tab" id="tabSettings"><span id="tabSettingsIco">⚙️</span>Settings</button>
   </nav>
 </div>
 
@@ -245,6 +351,7 @@
 <script src="config.js"></script>
 <script src="core.js"></script>
 <script src="ai.js"></script>
+<script src="stores.js"></script>
 <script src="account.js"></script>
 <script src="app.js"></script>
 </body>

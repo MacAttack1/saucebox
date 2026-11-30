@@ -61,6 +61,31 @@ create table if not exists public.user_data (
   updated_at timestamptz not null default now()
 );
 
+-- v1.5: pantry (what you already have at home)
+alter table public.user_data add column if not exists pantry jsonb not null default '[]'::jsonb;
+do $$ begin
+  alter table public.user_data add constraint user_data_pantry_size check (pg_column_size(pantry) < 200000);
+exception when duplicate_object then null; end $$;
+
+-- v1.5: grocery store connections (Kroger). Tokens are only ever read by the server functions.
+create table if not exists public.store_connections (
+  user_id        uuid not null references auth.users(id) on delete cascade,
+  provider       text not null check (provider in ('kroger')),
+  access_token   text,
+  refresh_token  text,
+  expires_at     timestamptz,
+  location_id    text,
+  location_name  text,
+  updated_at     timestamptz not null default now(),
+  primary key (user_id, provider)
+);
+create table if not exists public.oauth_states (
+  state      text primary key,
+  user_id    uuid not null references auth.users(id) on delete cascade,
+  provider   text not null,
+  created_at timestamptz not null default now()
+);
+
 -- ---------- helpers ----------
 create or replace function public.touch_updated_at() returns trigger
 language plpgsql as $$
@@ -183,6 +208,12 @@ create policy "user_data: own" on public.user_data for all to authenticated
   using (user_id = auth.uid()) with check (user_id = auth.uid());
 revoke all on public.user_data from anon;
 grant select, insert, update, delete on public.user_data to authenticated;
+
+-- store tokens: no access at all for app users (server functions use the service role)
+alter table public.store_connections enable row level security;
+alter table public.oauth_states      enable row level security;
+revoke all on public.store_connections from anon, authenticated;
+revoke all on public.oauth_states      from anon, authenticated;
 
 -- ---------- app functions (called with supabase rpc) ----------
 create or replace function public.ensure_profile() returns void

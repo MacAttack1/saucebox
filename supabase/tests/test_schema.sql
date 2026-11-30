@@ -145,4 +145,21 @@ select pg_temp.assert(not exists (select 1 from profiles where id = '00000000-00
 select pg_temp.assert((select count(*) from families) = 0, 'empty family is deleted with its last member');
 select pg_temp.assert(exists (select 1 from recipes where id = 'alice_private1'), 'other users'' recipes are untouched');
 
+-- ===== pantry + store connections =====
+insert into auth.users (id, email) values ('00000000-0000-0000-0000-0000000000e1', 'erin@x.com');
+select pg_temp.as_user('00000000-0000-0000-0000-0000000000e1'); set role authenticated;
+insert into user_data (pantry) values ('[{"name":"olive oil"}]');
+select pg_temp.assert((select pantry->0->>'name' from user_data) = 'olive oil', 'pantry saves with your account');
+do $$ begin perform count(*) from public.store_connections; raise exception 'FAIL: app users can read store tokens';
+exception when insufficient_privilege then raise notice 'ok - store tokens are hidden from app users'; end $$;
+do $$ begin insert into public.oauth_states (state, user_id, provider) values ('x', auth.uid(), 'kroger'); raise exception 'FAIL: app users can write oauth states';
+exception when insufficient_privilege then raise notice 'ok - oauth states are server-only'; end $$;
+reset role;
+set role service_role;
+insert into public.store_connections (user_id, provider, refresh_token) values ('00000000-0000-0000-0000-0000000000e1', 'kroger', 'rt');
+reset role;
+select pg_temp.assert((select count(*) from store_connections) = 1, 'server functions can store Kroger tokens');
+delete from auth.users where id = '00000000-0000-0000-0000-0000000000e1';
+select pg_temp.assert((select count(*) from store_connections) = 0, 'deleting an account deletes its store tokens');
+
 \echo ALL TESTS PASSED

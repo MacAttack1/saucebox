@@ -13,6 +13,8 @@ USERS = {}      # email -> {id, password, confirmed}
 TOKENS = {}     # access/refresh token -> user id
 CODES = {}      # email -> code
 CONFIG = {}
+KROGER = {}     # uid -> fake connection
+FN_LOG = []
 
 def q(v):  # SQL literal via dollar quoting
     v = str(v)
@@ -84,6 +86,7 @@ class H(BaseHTTPRequestHandler):
         try:
             if path.startswith('/auth/v1/'): return self.auth(method, path[9:], qs)
             if path.startswith('/rest/v1/'): return self.rest(method, path[9:], u.query)
+            if path.startswith('/functions/v1/'): return self.fn(path[14:])
             if method == 'GET': return self.static(path)
             self.send(404, {'message': 'not found'})
         except PgError as e:
@@ -159,11 +162,11 @@ class H(BaseHTTPRequestHandler):
                 return self.send(204)
         if ep == 'user_data':
             if method == 'GET':
-                out = run_sql("select coalesce(jsonb_agg(t),'[]'::jsonb)::text from (select grocery, plan, settings, updated_at from public.user_data) t", uid)
+                out = run_sql("select coalesce(jsonb_agg(t),'[]'::jsonb)::text from (select grocery, plan, settings, pantry, updated_at from public.user_data) t", uid)
                 return self.send(200, json.loads(out))
             if method == 'POST':
                 r = self.body()[0]
-                out = run_sql(f"insert into public.user_data (user_id, grocery, plan, settings) values ({q(uid)}, {q(json.dumps(r['grocery']))}::jsonb, {q(json.dumps(r['plan']))}::jsonb, {q(json.dumps(r['settings']))}::jsonb) on conflict (user_id) do update set grocery = excluded.grocery, plan = excluded.plan, settings = excluded.settings returning jsonb_build_array(jsonb_build_object('updated_at', updated_at))::text", uid)
+                out = run_sql(f"insert into public.user_data (user_id, grocery, plan, settings, pantry) values ({q(uid)}, {q(json.dumps(r['grocery']))}::jsonb, {q(json.dumps(r['plan']))}::jsonb, {q(json.dumps(r['settings']))}::jsonb, {q(json.dumps(r.get('pantry', [])))}::jsonb) on conflict (user_id) do update set grocery = excluded.grocery, plan = excluded.plan, settings = excluded.settings, pantry = excluded.pantry returning jsonb_build_array(jsonb_build_object('updated_at', updated_at))::text", uid)
                 return self.send(201, json.loads(out))
         if ep == 'profiles':
             target = params.get('id', '').replace('eq.', '')
@@ -176,6 +179,29 @@ class H(BaseHTTPRequestHandler):
                 return self.send(204)
         self.send(404, {'message': 'unknown endpoint ' + ep})
 
+    def fn(self, name):
+        # stand-ins for the kroger / instacart server functions (their real logic is tested in stores.test.mjs)
+        b = self.body() or {}
+        tok = (self.headers.get('Authorization') or '').replace('Bearer ', '')
+        if name == 'instacart':
+            FN_LOG.append(('instacart', b))
+            return self.send(200, {'url': 'https://www.instacart.com/store/shopping_lists/test'})
+        if name == 'kroger':
+            uid = TOKENS.get(tok)
+            if not uid: return self.send(401, {'error': 'sign_in_required'})
+            c = KROGER.setdefault(uid, {})
+            a = b.get('action')
+            FN_LOG.append(('kroger', b))
+            if a == 'status': return self.send(200, {'connected': c.get('connected', False), 'locationId': c.get('loc'), 'locationName': c.get('locName')})
+            if a == 'start': c['connected'] = True; return self.send(200, {'url': 'https://api.kroger.com/v1/connect/oauth2/authorize?state=x'})
+            if a == 'locations': return self.send(200, {'locations': [{'id': '01400943', 'name': 'Kroger Main St', 'address': '1 Main St, Dallas'}]})
+            if a == 'setLocation': c['loc'] = b.get('locationId') or None; c['locName'] = b.get('name'); return self.send(200, {'ok': True})
+            if a == 'add':
+                items = b.get('items', [])
+                return self.send(200, {'added': [{'name': i['name'], 'product': 'Kroger ' + i['name'], 'quantity': 1} for i in items if i['name'] != 'saffron'], 'notFound': [i['name'] for i in items if i['name'] == 'saffron'], 'cartUrl': 'https://www.kroger.com/cart'})
+            if a == 'disconnect': KROGER.pop(uid, None); return self.send(200, {'ok': True})
+        self.send(404, {'error': 'unknown function'})
+
     def do_GET(self): self.handle_any('GET')
     def do_POST(self): self.handle_any('POST')
     def do_PATCH(self): self.handle_any('PATCH')
@@ -187,5 +213,5 @@ if __name__ == '__main__':
     ap.add_argument('--www', required=True); ap.add_argument('--port', type=int, default=54321)
     ap.add_argument('--confirm', action='store_true', help='require email codes on sign-up')
     ARGS = ap.parse_args(); ARGS.www = os.path.abspath(ARGS.www)
-    CONFIG.update({'supabaseUrl': f'http://127.0.0.1:{ARGS.port}', 'supabaseAnonKey': 'test-anon-key', 'payments': {}})
+    CONFIG.update({'supabaseUrl': f'http://127.0.0.1:{ARGS.port}', 'supabaseAnonKey': 'test-anon-key', 'payments': {}, 'stores': {'kroger': True, 'instacart': True}})
     ThreadingHTTPServer(('127.0.0.1', ARGS.port), H).serve_forever()

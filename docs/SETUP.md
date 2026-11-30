@@ -83,7 +83,43 @@ Supabase → Table Editor → `profiles` → set `plan` = `plus`, `plan_source` 
 
 ---
 
-## 3. Before submitting to the App Store / Google Play
+## 3. Grocery stores (optional)
+
+**Works with no setup:** H-E-B, Walmart, Target, Kroger, Costco, Sam’s Club, Amazon Fresh, Whole Foods, plus
+any store users add in Settings → Grocery stores. Those stores don’t let other apps fill a cart, so Saucebox
+opens each item in the store’s search (their app, if installed) and the shopper taps *Add to cart*.
+
+### Kroger: real add-to-cart (also Ralphs, Fry’s, King Soopers, Fred Meyer, Smith’s, Harris Teeter…)
+Needs accounts (section 1) because each shopper connects their own Kroger account.
+1. Create an app at **developer.kroger.com** (free). Add the **Product** and **Cart** APIs.
+2. Redirect URI: `https://<project-ref>.supabase.co/functions/v1/kroger/callback`
+3. Deploy:
+   ```
+   supabase secrets set KROGER_CLIENT_ID=… KROGER_CLIENT_SECRET=… \
+     KROGER_REDIRECT_URI=https://<project-ref>.supabase.co/functions/v1/kroger/callback
+   supabase functions deploy kroger --no-verify-jwt
+   ```
+   (`--no-verify-jwt` is only so Kroger can redirect back; the function checks the Saucebox sign-in on every other request.)
+4. In `www/config.js` set `stores.kroger: true`.
+
+Shoppers then go to Lists → Shop online → Kroger → **Connect Kroger**, pick their store by ZIP, and
+**Add to Kroger cart** (pickup or delivery). Kroger's public API can add to a cart but can't read or remove
+items; shoppers review the cart in the Kroger app.
+
+### Instacart: whole list in one link (Costco, Aldi, Publix, Safeway, Sprouts and more)
+1. Apply for the **Instacart Developer Platform** (free) and create an API key.
+2. Deploy:
+   ```
+   supabase secrets set INSTACART_API_KEY=…        # add INSTACART_ENV=development while testing
+   supabase functions deploy instacart
+   ```
+3. In `www/config.js` set `stores.instacart: true`.
+
+The API keys never go in the app; they stay in Supabase secrets.
+
+---
+
+## 4. Before submitting to the App Store / Google Play
 - [ ] Privacy policy + terms pages online; put the links in `privacyUrl` / `termsUrl` (shown on sign-up and the Plus screen)
 - [ ] Custom SMTP set up (step 1.6)
 - [ ] Apple Developer Program ($99/yr) and Google Play Console ($25 once)
@@ -97,9 +133,12 @@ store billing on phones, Restore purchases, auto-renew disclosure on the Plus sc
 
 ---
 
-## 4. Running the tests (optional, for developers)
+## 5. Running the tests (optional, for developers)
 ```
+python3 tests/app_test.py           # the app itself: import, plan, pantry, stores, settings, AI (Playwright + Chrome)
+node tests/import_social.test.js    # Facebook / Instagram / TikTok import
 cd supabase/tests
+node stores.test.mjs                # Kroger + Instacart server functions
 PGHOST=… PGPORT=… ./run.sh          # database permission tests (needs Postgres 15+)
 node billing.test.mjs               # billing webhook logic
 PGHOST=… PGPORT=… ./e2e.sh          # full app UI against a local fake Supabase (needs Playwright + Chrome)

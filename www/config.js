@@ -18,6 +18,12 @@ window.SAUCEBOX_CONFIG = {
     priceYearly: '$19.99 / year',
   },
 
+  // Grocery stores (need accounts above + the server functions in supabase/functions; see docs/SETUP.md)
+  stores: {
+    kroger: false,      // true after deploying the "kroger" function → real add-to-cart for Kroger stores
+    instacart: false,   // true after deploying the "instacart" function → whole list opens in Instacart
+  },
+
   // Shown on the sign-up screen (required by the App Store / Play Store before launch)
   privacyUrl: '',
   termsUrl: '',

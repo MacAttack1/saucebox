@@ -22,6 +22,12 @@ One codebase (`www/`) runs everywhere:
 6. If a caption only says "recipe on my blog", the app follows that link automatically.
 7. **Paste text**: drop in any caption or recipe and the parser pulls out quantities, units and steps.
 
+## What's in the app
+- **Recipes**: import from links, captions, screenshots or videos; meal types (breakfast, lunch, dinner, snack, dessert); photos kept on the device; **Ask Chef** for ideas
+- **Plan**: day, week and month views; Randomize; add a day/week/month to the list
+- **Lists**: shopping list sorted by aisle + **Pantry** (what you have at home is skipped automatically); **Shop online** at H-E-B, Walmart, Target, Kroger (real cart), Instacart and more
+- **Settings**: Appearance (light/dark, 9 colors or your own, text size), importing, stores, pantry, AI & Chef, updates, backup
+
 ## Accounts, families & Saucebox Plus
 Optional. See **docs/SETUP.md** (about 15 minutes with a free Supabase project).
 - Sign-in / create-account home screen (with "Use without an account")
@@ -86,6 +92,8 @@ Code on the Go: run `npm run android:init` once on a PC (or let CI do it), then 
 ```
 www/config.js    your Supabase / payment keys (empty = offline-only app)
 www/account.js   sign in, sync, families, Plus
+www/stores.js    grocery store list + search links
+tests/           app + import tests
 supabase/        database schema, billing webhooks, tests
 docs/SETUP.md    accounts + payments setup guide
 www/ai.js        AI providers (Gemini, OpenRouter, Ollama, Claude) + video frames
